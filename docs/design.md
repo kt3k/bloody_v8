@@ -50,7 +50,12 @@ archives are the only practical default. Blood's `Ffi.archives` downloads them b
 
 It accepts only `.tar.gz` and `.zip`, while rusty_v8 publishes `.a.gz`. Our release workflow
 therefore repackages the archive with `libtemporal_capi.a` and the license files, and uploads it to
-this repository's GitHub Releases. Downloads need those releases to be public.
+this repository's GitHub Releases.
+
+Downloads need those releases to be public. The repository is private for now and will be made
+public later. Until then, development and CI fetch the archive with a script into a git-ignored
+`lib/` directory and link it through `lib_dirs`. Switching to `Ffi.archives` is a manifest change
+and must happen before the first release.
 
 Initial targets: `linux-x64`, `linux-arm64` and `macos-arm64`. Building V8 from source in CI can
 come later, when we need different build flags.
@@ -118,7 +123,7 @@ A Blood trap inside a callback ends the process, as a panic does in rusty_v8. **
 ## Milestones
 
 1. **Foundation.** Release workflow, `libtemporal_capi.a`, package manifest, CI on three targets,
-   and a hello-world program that uses a downloaded archive.
+   and a hello-world program that links the fetched archive.
 2. **Core.** Platform, `Isolate`, scopes, `Local`, `Global`, `Context`, `Script`, `TryCatch`,
    primitives and strings, with compile-fail tests for every scope rule.
 3. **Embedding.** `Object`, `Array`, `Function`, templates, callbacks, `External`, `Promise`,
@@ -136,7 +141,6 @@ pre-alpha and makes breaking changes, so upgrade Blood and V8 in separate change
 
 ## Open questions
 
-- Is a public repository acceptable? Archive downloads depend on it.
 - Which callback design do consumer packages find usable?
 - Does `needs { v8.Sys }` in every user function signature need a friendlier wrapper service?
 - How do `Isolate` and scopes interact with Blood's structured concurrency? V8 isolates are
