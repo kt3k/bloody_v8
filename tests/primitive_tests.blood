@@ -1,0 +1,239 @@
+// Ported from rusty_v8's tests/test_api.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+// The parts about buffers of other encodings are left out: those functions are not bound yet.
+test "test_string" {
+    provide { v8.Sys } {
+        with_isolate { s =>
+            // A Latin-1 string round-trips.
+            let local = v8.String.new(s, "\u{00a0}")
+            assert v8.String.length(local) == 1
+            assert v8.String.utf8_length(local, s) == 2
+            assert v8.String.to_str_lossy(local, s) == "\u{00a0}"
+
+            let reference = "Hello 🦕 world!"
+            let local = v8.String.new(s, reference)
+            assert v8.String.length(local) == 15
+            assert v8.String.utf8_length(local, s) == 17
+            assert v8.String.to_str_lossy(local, s) == reference
+
+            for local in [v8.String.empty(s), v8.String.new(s, "")] {
+                assert v8.String.length(local) == 0
+                assert v8.String.utf8_length(local, s) == 0
+                assert v8.String.to_str_lossy(local, s) == ""
+            }
+        }
+    }
+}
+
+test "string_write_utf8_into" {
+    provide { v8.Sys } {
+        with_isolate { s =>
+            for text in ["hello world", "hi", "", "café ☕", "a".repeat(200), "\u{00e9}".repeat(200)] {
+                let local = v8.String.new(s, text)
+                assert v8.String.to_str_lossy(local, s) == text
+            }
+        }
+    }
+}
+
+test "lone surrogates become U+FFFD" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let value = eval(s, r#"'\ud83e\udd95 \udd95'"#).get()?
+            assert value.to_str_lossy(s) == "🦕 \u{fffd}"
+        }?
+    }
+}
+
+// Only the parts about internal strings: external strings are not bound yet.
+test "external_strings" {
+    provide { v8.Sys } {
+        with_isolate { s =>
+            // two-byte "internal" test
+            let gradients = v8.String.new(s, "∇gradients")
+            assert !v8.String.is_external(gradients)
+            assert !v8.String.is_onebyte(gradients)
+            assert !v8.String.contains_only_onebyte(gradients)
+            // one-byte "internal" test
+            let latin1 = v8.String.new(s, "latin-1")
+            assert !v8.String.is_external(latin1)
+            assert v8.String.is_onebyte(latin1)
+            assert v8.String.contains_only_onebyte(latin1)
+        }
+    }
+}
+
+test "string_concat" {
+    provide { v8.Sys } {
+        with_isolate { s =>
+            let left = v8.String.new(s, "hello")
+            let right = v8.String.new(s, " world")
+            let result = v8.String.concat(s, left, right).get()?
+            assert v8.String.to_str_lossy(result, s) == "hello world"
+            // Concat with empty string.
+            let result = v8.String.concat(s, left, v8.String.empty(s)).get()?
+            assert v8.String.to_str_lossy(result, s) == "hello"
+        }?
+    }
+}
+
+test "string_equals" {
+    provide { v8.Sys } {
+        with_isolate { s =>
+            let a = v8.String.new(s, "hello")
+            let b = v8.String.new(s, "hello")
+            let c = v8.String.new(s, "world")
+            // Distinct handles with equal contents compare equal by contents.
+            assert v8.String.string_equals(a, b)
+            assert v8.String.string_equals(b, a)
+            assert !v8.String.string_equals(a, c)
+            assert v8.String.string_equals(a, a)
+        }
+    }
+}
+
+test "internalize_string" {
+    provide { v8.Sys } {
+        with_isolate { s =>
+            let a = v8.String.internalize_string(v8.String.new(s, "some string"), s)
+            let b = v8.String.internalize_string(v8.String.new(s, "some string"), s)
+            // Internalizing two equal strings yields the same object.
+            assert a.is_same(b)
+            assert v8.String.to_str_lossy(a, s) == "some string"
+            let c = v8.String.internalize_string(v8.String.new(s, "other string"), s)
+            assert !a.is_same(c)
+        }
+    }
+}
+
+test "test_primitives" {
+    provide { v8.Sys } {
+        with_isolate { s =>
+            let null = v8.null(s)
+            assert !null.is_undefined()
+            assert null.is_null()
+            assert null.is_null_or_undefined()
+
+            let undefined = v8.undefined(s)
+            assert undefined.is_undefined()
+            assert !undefined.is_null()
+            assert undefined.is_null_or_undefined()
+
+            let true_ = v8.Boolean.new(s, true)
+            assert true_.is_true()
+            assert !true_.is_undefined()
+            assert !true_.is_null()
+            assert !true_.is_null_or_undefined()
+
+            let false_ = v8.Boolean.new(s, false)
+            assert false_.is_false()
+            assert !false_.is_undefined()
+            assert !false_.is_null()
+            assert !false_.is_null_or_undefined()
+        }
+    }
+}
+
+test "boolean_value" {
+    provide { v8.Sys } {
+        with_context { s =>
+            assert v8.Boolean.value(v8.Boolean.new(s, true))
+            assert !v8.Boolean.value(v8.Boolean.new(s, false))
+            let t = v8.Boolean.try_from(eval(s, "true").get()?).get()?
+            assert v8.Boolean.value(t)
+            let f = v8.Boolean.try_from(eval(s, "1 === 2").get()?).get()?
+            assert !v8.Boolean.value(f)
+        }?
+    }
+}
+
+test "symbol" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let desc = v8.String.new(s, "a description")
+            let sym = v8.Symbol.new(s, .None)
+            assert v8.Symbol.description(sym, s).is_undefined()
+            let sym = v8.Symbol.new(s, .Some(desc))
+            assert v8.Symbol.description(sym, s).strict_equals(desc)
+
+            let s_pub = v8.Symbol.for_key(s, desc)
+            assert v8.Symbol.description(s_pub, s).strict_equals(desc)
+            assert !s_pub.is_same(sym)
+            let s_pub2 = v8.Symbol.for_key(s, desc)
+            assert !s_pub2.is_same(sym)
+            assert s_pub.is_same(s_pub2)
+
+            let s_api = v8.Symbol.for_api(s, desc)
+            assert v8.Symbol.description(s_api, s).strict_equals(desc)
+            assert !s_api.is_same(sym)
+            assert !s_api.is_same(s_pub)
+            let s_api2 = v8.Symbol.for_api(s, desc)
+            assert !s_api2.is_same(sym)
+            assert !s_api2.is_same(s_pub)
+            assert s_api.is_same(s_api2)
+
+            assert eval(s, "Symbol.asyncIterator").get()?.is_same(v8.Symbol.get_async_iterator(s))
+            assert eval(s, "Symbol.dispose").get()?.is_same(v8.Symbol.get_dispose(s))
+            assert eval(s, "Symbol.asyncDispose").get()?.is_same(v8.Symbol.get_async_dispose(s))
+        }?
+    }
+}
+
+test "private" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let p = v8.Private.new(s, .None)
+            assert v8.Private.name(p, s).is_undefined()
+            let name = v8.String.new(s, "a name")
+            let p = v8.Private.new(s, .Some(name))
+            assert v8.Private.name(p, s).strict_equals(name)
+
+            let p_api = v8.Private.for_api(s, .Some(name))
+            assert v8.Private.name(p_api, s).strict_equals(name)
+            assert !p_api.is_same(p)
+            let p_api2 = v8.Private.for_api(s, .Some(name))
+            assert !p_api2.is_same(p)
+            assert p_api.is_same(p_api2)
+
+            let object = v8.Object.new(s)
+            let sentinel = v8.Object.new(s)
+            assert object.has_private(s, p) == .Some(false)
+            assert object.get_private(s, p).get()?.is_undefined()
+            // True indicates that the operation didn't throw an
+            // exception, not that it found and deleted a key.
+            assert object.delete_private(s, p) == .Some(true)
+            assert object.set_private(s, p, sentinel) == .Some(true)
+            assert object.has_private(s, p) == .Some(true)
+            assert object.get_private(s, p).get()?.strict_equals(sentinel)
+            assert object.delete_private(s, p) == .Some(true)
+            assert object.has_private(s, p) == .Some(false)
+            assert object.get_private(s, p).get()?.is_undefined()
+        }?
+    }
+}
+
+test "bigint" {
+    provide { v8.Sys } {
+        with_context { s =>
+            assert v8.BigInt.u64_value(v8.BigInt.new_from_u64(s, 1337)) == (1337, true)
+            assert v8.BigInt.i64_value(v8.BigInt.new_from_i64(s, -1337)) == (-1337, true)
+
+            let b = v8.BigInt.new_from_words(s, false, [10, 10]).get()?
+            assert v8.BigInt.i64_value(b) == (10, false)
+            assert b.strict_equals(eval(s, "184467440737095516170n").get()?)
+
+            let b = v8.BigInt.new_from_words(s, true, [10, 10]).get()?
+            assert v8.BigInt.i64_value(b) == (-10, false)
+            let raw_b = eval(s, "-184467440737095516170n").get()?
+            assert b.strict_equals(raw_b)
+
+            let raw_b = v8.BigInt.try_from(raw_b).get()?
+            assert v8.BigInt.word_count(raw_b) == 2
+            let (negative, words) = v8.BigInt.to_words(raw_b)
+            assert negative
+            assert words == [10, 10]
+        }?
+    }
+}

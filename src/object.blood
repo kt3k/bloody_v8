@@ -1,0 +1,301 @@
+/// Objects and their properties.
+///
+/// `.None` from an operation here means that JavaScript threw an exception. Use `Scope.try_catch`
+/// to get it.
+namespace v8
+
+/// Which attributes a property has.
+@derive(Copy, Eq, Show)
+pub struct PropertyAttribute {
+    read_only: bool = false
+    dont_enum: bool = false
+    dont_delete: bool = false
+}
+
+/// How `Local.set_integrity_level` locks an object.
+@derive(Copy, Eq, Show)
+pub enum IntegrityLevel {
+    /// As `Object.freeze`: no property can change.
+    Frozen
+    /// As `Object.seal`: properties can change, but none can be added or removed.
+    Sealed
+}
+
+/// Where `Local.get_property_names` looks for properties.
+@derive(Copy, Eq, Show)
+pub enum KeyCollectionMode { OwnOnly, IncludePrototypes }
+
+@derive(Copy, Eq, Show)
+pub enum IndexFilter { IncludeIndices, SkipIndices }
+
+/// How to report properties whose names are array indices.
+@derive(Copy, Eq, Show)
+pub enum KeyConversionMode { ConvertToString, KeepNumbers, NoNumbers }
+
+/// Which properties to leave out.
+@derive(Copy, Eq, Show)
+pub struct PropertyFilter {
+    only_writable: bool = false
+    only_enumerable: bool = false
+    only_configurable: bool = false
+    skip_strings: bool = false
+    skip_symbols: bool = false
+}
+
+/// The defaults are those of rusty_v8.
+@derive(Copy)
+pub struct GetPropertyNamesArgs {
+    mode: v8.KeyCollectionMode = .IncludePrototypes
+    property_filter: v8.PropertyFilter = .{ only_enumerable: true, skip_symbols: true }
+    index_filter: v8.IndexFilter = .IncludeIndices
+    key_conversion: v8.KeyConversionMode = .KeepNumbers
+}
+
+pub fn Object.new(s: v8.Scope<v8.InContext>) -> v8.Local<v8.Object> needs { v8.Sys } {
+    wrap(s, v8.Sys.object_new(s.isolate))
+}
+
+/// Makes an object with the given prototype, an object or `null`, and properties.
+/// Traps if `names` and `values` have different lengths.
+pub fn Object.with_prototype_and_properties<T: v8.IsValue>(
+    s: v8.Scope<v8.InContext>,
+    prototype_or_null: v8.Local<T>,
+    names: [v8.Local<v8.String>],
+    values: [v8.Local<v8.Value>],
+) -> v8.Local<v8.Object> needs { v8.Sys } {
+    assert names.len() == values.len()
+    assert prototype_or_null.is_null() || prototype_or_null.is_object()
+    let names = raws(names)
+    let values = raws(values)
+    wrap(s, v8.Sys.object_new_with_prototype_and_properties(s.isolate, .Some(prototype_or_null.raw), names, values))
+}
+
+pub fn Local.get<T: v8.IsObject, K: v8.IsValue>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, key: v8.Local<K>) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.object_get(o.raw, here(s), key.raw))
+}
+
+pub fn Local.get_index<T: v8.IsObject>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, index: u32) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.object_get_index(o.raw, here(s), index))
+}
+
+pub fn Local.set<T: v8.IsObject, K: v8.IsValue, V: v8.IsValue>(
+    o: v8.Local<T>,
+    s: v8.Scope<v8.InContext>,
+    key: v8.Local<K>,
+    value: v8.Local<V>,
+) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.object_set(o.raw, here(s), key.raw, value.raw))
+}
+
+pub fn Local.set_index<T: v8.IsObject, V: v8.IsValue>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, index: u32, value: v8.Local<V>) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.object_set_index(o.raw, here(s), index, value.raw))
+}
+
+/// Sets an own property without calling setters. `.Some(false)` means that the object refused it.
+pub fn Local.create_data_property<T: v8.IsObject, K: v8.IsName, V: v8.IsValue>(
+    o: v8.Local<T>,
+    s: v8.Scope<v8.InContext>,
+    key: v8.Local<K>,
+    value: v8.Local<V>,
+) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.object_create_data_property(o.raw, here(s), key.raw, value.raw))
+}
+
+/// As `create_data_property`, with attributes.
+pub fn Local.define_own_property<T: v8.IsObject, K: v8.IsName, V: v8.IsValue>(
+    o: v8.Local<T>,
+    s: v8.Scope<v8.InContext>,
+    key: v8.Local<K>,
+    value: v8.Local<V>,
+    attributes: v8.PropertyAttribute,
+) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.object_define_own_property(o.raw, here(s), key.raw, value.raw, attributes.code()))
+}
+
+pub fn Local.get_prototype<T: v8.IsObject>(o: v8.Local<T>, s: v8.Scope<v8.InContext>) -> v8.Local<v8.Value> needs { v8.Sys } {
+    wrap(s, v8.Sys.object_get_prototype(o.raw))
+}
+
+pub fn Local.set_prototype<T: v8.IsObject, P: v8.IsValue>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, prototype: v8.Local<P>) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.object_set_prototype(o.raw, here(s), prototype.raw))
+}
+
+/// `key in object` in JavaScript.
+pub fn Local.has<T: v8.IsObject, K: v8.IsValue>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, key: v8.Local<K>) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.object_has(o.raw, here(s), key.raw))
+}
+
+pub fn Local.has_index<T: v8.IsObject>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, index: u32) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.object_has_index(o.raw, here(s), index))
+}
+
+pub fn Local.has_own_property<T: v8.IsObject, K: v8.IsName>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, key: v8.Local<K>) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.object_has_own_property(o.raw, here(s), key.raw))
+}
+
+pub fn Local.delete<T: v8.IsObject, K: v8.IsValue>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, key: v8.Local<K>) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.object_delete(o.raw, here(s), key.raw))
+}
+
+pub fn Local.delete_index<T: v8.IsObject>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, index: u32) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.object_delete_index(o.raw, here(s), index))
+}
+
+/// A number that stays the same for the life of the object. It is never 0, but not unique.
+pub fn Local.get_identity_hash<T: v8.IsObject>(o: v8.Local<T>) -> i32 needs { v8.Sys } {
+    v8.Sys.object_get_identity_hash(o.raw)
+}
+
+/// The context in which the object was made.
+pub fn Local.get_creation_context<T: v8.IsObject, C>(o: v8.Local<T>, s: v8.Scope<C>) -> Option<v8.Local<v8.Context>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.object_get_creation_context(o.raw))
+}
+
+pub fn Local.get_constructor_name<T: v8.IsObject, C>(o: v8.Local<T>, s: v8.Scope<C>) -> v8.Local<v8.String> needs { v8.Sys } {
+    wrap(s, v8.Sys.object_get_constructor_name(o.raw))
+}
+
+/// The names of own properties. This ignores `mode` and `index_filter`.
+pub fn Local.get_own_property_names<T: v8.IsObject>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, args: v8.GetPropertyNamesArgs) -> Option<v8.Local<v8.Array>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.object_get_own_property_names(o.raw, here(s), args.property_filter.code(), conversion_code(args.key_conversion)))
+}
+
+/// The names of properties, by default with those of the prototypes.
+pub fn Local.get_property_names<T: v8.IsObject>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, args: v8.GetPropertyNamesArgs) -> Option<v8.Local<v8.Array>> needs { v8.Sys } {
+    let mode = match args.mode {
+        .OwnOnly => 0
+        .IncludePrototypes => 1
+    }
+    let index_filter = match args.index_filter {
+        .IncludeIndices => 0
+        .SkipIndices => 1
+    }
+    wrap_option(s, v8.Sys.object_get_property_names(o.raw, here(s), mode, args.property_filter.code(), index_filter, conversion_code(args.key_conversion)))
+}
+
+/// Only objects made from an `ObjectTemplate` have internal fields.
+pub fn Local.internal_field_count<T: v8.IsObject>(o: v8.Local<T>) -> u64 needs { v8.Sys } {
+    v8.Sys.object_internal_field_count(o.raw).to_u64()
+}
+
+/// The data in an internal field, or `.None` if there is no such field.
+pub fn Local.get_internal_field<T: v8.IsObject, C>(o: v8.Local<T>, s: v8.Scope<C>, index: u64) -> Option<v8.Local<v8.Data>> needs { v8.Sys } {
+    if index >= o.internal_field_count() { return .None }
+    .Some(wrap(s, v8.Sys.object_get_internal_field(o.raw, index.to_i32())))
+}
+
+/// Returns false if there is no such field.
+pub fn Local.set_internal_field<T: v8.IsObject, D: v8.IsData>(o: v8.Local<T>, index: u64, data: v8.Local<D>) -> bool needs { v8.Sys } {
+    if index >= o.internal_field_count() { return false }
+    v8.Sys.object_set_internal_field(o.raw, index.to_i32(), data.raw)
+    true
+}
+
+pub fn Local.set_integrity_level<T: v8.IsObject>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, level: v8.IntegrityLevel) -> Option<bool> needs { v8.Sys } {
+    let code = match level {
+        .Frozen => 0
+        .Sealed => 1
+    }
+    maybe_bool(v8.Sys.object_set_integrity_level(o.raw, here(s), code))
+}
+
+pub fn Local.get_private<T: v8.IsObject>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, key: v8.Local<v8.Private>) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.object_get_private(o.raw, here(s), key.raw))
+}
+
+pub fn Local.set_private<T: v8.IsObject, V: v8.IsValue>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, key: v8.Local<v8.Private>, value: v8.Local<V>) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.object_set_private(o.raw, here(s), key.raw, value.raw))
+}
+
+/// `.Some(true)` means that this did not throw, not that there was such a property.
+pub fn Local.delete_private<T: v8.IsObject>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, key: v8.Local<v8.Private>) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.object_delete_private(o.raw, here(s), key.raw))
+}
+
+pub fn Local.has_private<T: v8.IsObject>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, key: v8.Local<v8.Private>) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.object_has_private(o.raw, here(s), key.raw))
+}
+
+/// The attributes of a property, also from a prototype. No attributes if there is no such property.
+pub fn Local.get_property_attributes<T: v8.IsObject, K: v8.IsValue>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, key: v8.Local<K>) -> Option<v8.PropertyAttribute> needs { v8.Sys } {
+    let out = v8.MaybeI32 { has_value: false, value: 0 }
+    v8.Sys.object_get_property_attributes(o.raw, here(s), key.raw, mut out)
+    if out.has_value { .Some(attributes_from(out.value)) } else { .None }
+}
+
+/// As `Object.getOwnPropertyDescriptor`: `undefined` if there is no such property.
+pub fn Local.get_own_property_descriptor<T: v8.IsObject, K: v8.IsName>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, key: v8.Local<K>) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.object_get_own_property_descriptor(o.raw, here(s), key.raw))
+}
+
+/// Gets a property without calling interceptors. `.None` also means that there is none.
+pub fn Local.get_real_named_property<T: v8.IsObject, K: v8.IsName>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, key: v8.Local<K>) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.object_get_real_named_property(o.raw, here(s), key.raw))
+}
+
+pub fn Local.has_real_named_property<T: v8.IsObject, K: v8.IsName>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, key: v8.Local<K>) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.object_has_real_named_property(o.raw, here(s), key.raw))
+}
+
+pub fn Local.get_real_named_property_attributes<T: v8.IsObject, K: v8.IsName>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, key: v8.Local<K>) -> Option<v8.PropertyAttribute> needs { v8.Sys } {
+    let out = v8.MaybeI32 { has_value: false, value: 0 }
+    v8.Sys.object_get_real_named_property_attributes(o.raw, here(s), key.raw, mut out)
+    if out.has_value { .Some(attributes_from(out.value)) } else { .None }
+}
+
+/// The entries of a map, set or iterator without running it, and whether they alternate between
+/// keys and values. The entries are `.None` for other objects.
+pub fn Local.preview_entries<T: v8.IsObject, C>(o: v8.Local<T>, s: v8.Scope<C>) -> (Option<v8.Local<v8.Array>>, bool) needs { v8.Sys } {
+    let is_key_value = false
+    let entries = v8.Sys.object_preview_entries(o.raw, mut is_key_value)
+    (wrap_option(s, entries), is_key_value)
+}
+
+pub fn Local.is_callable<T: v8.IsObject>(o: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.object_is_callable(o.raw)
+}
+
+pub fn Local.is_constructor<T: v8.IsObject>(o: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.object_is_constructor(o.raw)
+}
+
+pub fn Local.call_as_function<T: v8.IsObject, R: v8.IsValue>(
+    o: v8.Local<T>,
+    s: v8.Scope<v8.InContext>,
+    recv: v8.Local<R>,
+    args: [v8.Local<v8.Value>],
+) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
+    let argv = raws(args)
+    wrap_option(s, v8.Sys.object_call_as_function(o.raw, here(s), recv.raw, argv.len().to_i32(), argv))
+}
+
+/// `new object(...args)` in JavaScript.
+pub fn Local.call_as_constructor<T: v8.IsObject>(o: v8.Local<T>, s: v8.Scope<v8.InContext>, args: [v8.Local<v8.Value>]) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
+    let argv = raws(args)
+    wrap_option(s, v8.Sys.object_call_as_constructor(o.raw, here(s), argv.len().to_i32(), argv))
+}
+
+/// Whether the property is writable, enumerable and configurable.
+pub fn PropertyAttribute.is_none(a: v8.PropertyAttribute) -> bool {
+    !a.read_only && !a.dont_enum && !a.dont_delete
+}
+
+pub fn PropertyAttribute.code(a: v8.PropertyAttribute) -> i32 {
+    (if a.read_only { 1 } else { 0 }) + (if a.dont_enum { 2 } else { 0 }) + (if a.dont_delete { 4 } else { 0 })
+}
+
+priv fn attributes_from(code: i32) -> v8.PropertyAttribute {
+    v8.PropertyAttribute { read_only: code & 1 != 0, dont_enum: code & 2 != 0, dont_delete: code & 4 != 0 }
+}
+
+priv fn PropertyFilter.code(f: v8.PropertyFilter) -> i32 {
+    (if f.only_writable { 1 } else { 0 }) + (if f.only_enumerable { 2 } else { 0 }) + (if f.only_configurable { 4 } else { 0 }) + (if f.skip_strings { 8 } else { 0 }) + (if f.skip_symbols { 16 } else { 0 })
+}
+
+priv fn conversion_code(mode: v8.KeyConversionMode) -> i32 {
+    match mode {
+        .ConvertToString => 0
+        .KeepNumbers => 1
+        .NoNumbers => 2
+    }
+}

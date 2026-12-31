@@ -1,0 +1,270 @@
+/// Operations on any value.
+namespace v8
+
+pub fn undefined<C>(s: v8.Scope<C>) -> v8.Local<v8.Primitive> needs { v8.Sys } {
+    wrap(s, v8.Sys.undefined(s.isolate))
+}
+
+pub fn null<C>(s: v8.Scope<C>) -> v8.Local<v8.Primitive> needs { v8.Sys } {
+    wrap(s, v8.Sys.null(s.isolate))
+}
+
+/// Whether this data is a JavaScript value, and not a template, module or other internal object.
+pub fn Local.is_value<T: v8.IsData>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.data_is_value(l.raw)
+}
+
+pub fn Local.is_undefined<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_undefined(l.raw)
+}
+
+pub fn Local.is_null<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_null(l.raw)
+}
+
+pub fn Local.is_null_or_undefined<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_null_or_undefined(l.raw)
+}
+
+pub fn Local.is_true<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_true(l.raw)
+}
+
+pub fn Local.is_false<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_false(l.raw)
+}
+
+pub fn Local.is_symbol<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_symbol(l.raw)
+}
+
+pub fn Local.is_function<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_function(l.raw)
+}
+
+pub fn Local.is_array<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_array(l.raw)
+}
+
+pub fn Local.is_object<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_object(l.raw)
+}
+
+pub fn Local.is_big_int<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_big_int(l.raw)
+}
+
+pub fn Local.is_boolean<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_boolean(l.raw)
+}
+
+pub fn Local.is_number<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_number(l.raw)
+}
+
+pub fn Local.is_string<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_string(l.raw)
+}
+
+pub fn Local.is_int32<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_int32(l.raw)
+}
+
+pub fn Local.is_uint32<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_uint32(l.raw)
+}
+
+pub fn Local.is_date<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_date(l.raw)
+}
+
+pub fn Local.is_number_object<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_number_object(l.raw)
+}
+
+pub fn Local.is_native_error<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_native_error(l.raw)
+}
+
+pub fn Local.is_reg_exp<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_reg_exp(l.raw)
+}
+
+pub fn Local.is_async_function<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_async_function(l.raw)
+}
+
+pub fn Local.is_generator_function<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_generator_function(l.raw)
+}
+
+pub fn Local.is_promise<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_promise(l.raw)
+}
+
+pub fn Local.is_map<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_map(l.raw)
+}
+
+pub fn Local.is_set<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_set(l.raw)
+}
+
+pub fn Local.is_weak_map<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_weak_map(l.raw)
+}
+
+pub fn Local.is_weak_set<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_weak_set(l.raw)
+}
+
+pub fn Local.is_weak_ref<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_weak_ref(l.raw)
+}
+
+pub fn Local.is_wasm_null<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_wasm_null(l.raw)
+}
+
+pub fn Local.is_array_buffer<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_array_buffer(l.raw)
+}
+
+pub fn Local.is_array_buffer_view<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_array_buffer_view(l.raw)
+}
+
+pub fn Local.is_typed_array<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_typed_array(l.raw)
+}
+
+pub fn Local.is_uint8_array<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_uint8_array(l.raw)
+}
+
+pub fn Local.is_data_view<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_data_view(l.raw)
+}
+
+pub fn Local.is_proxy<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_proxy(l.raw)
+}
+
+pub fn Local.is_module_namespace_object<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_module_namespace_object(l.raw)
+}
+
+pub fn Local.is_arguments_object<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_arguments_object(l.raw)
+}
+
+pub fn Local.is_map_iterator<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_map_iterator(l.raw)
+}
+
+pub fn Local.is_set_iterator<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_set_iterator(l.raw)
+}
+
+pub fn Local.is_generator_object<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_generator_object(l.raw)
+}
+
+/// `===` in JavaScript.
+pub fn Local.strict_equals<A: v8.IsValue, B: v8.IsValue>(a: v8.Local<A>, b: v8.Local<B>) -> bool needs { v8.Sys } {
+    v8.Sys.value_strict_equals(a.raw, b.raw)
+}
+
+/// `Object.is` in JavaScript.
+pub fn Local.same_value<A: v8.IsValue, B: v8.IsValue>(a: v8.Local<A>, b: v8.Local<B>) -> bool needs { v8.Sys } {
+    v8.Sys.value_same_value(a.raw, b.raw)
+}
+
+/// How `Map` and `Set` compare keys: like `same_value`, but `0` equals `-0`.
+pub fn Local.same_value_zero<A: v8.IsValue, B: v8.IsValue>(a: v8.Local<A>, b: v8.Local<B>) -> bool needs { v8.Sys } {
+    a.same_value(b) || a.strict_equals(b)
+}
+
+/// The text of this value, as `String(value)` in JavaScript. Lone surrogates become U+FFFD.
+///
+/// Returns an empty text if the conversion throws.
+pub fn Local.to_str_lossy<T: v8.IsValue>(l: v8.Local<T>, s: v8.Scope<v8.InContext>) -> str needs { v8.Sys } {
+    let .Some(text) = l.to_string(s) else { return "" }
+    v8.String.to_str_lossy(text, s)
+}
+
+/// Converts like `String(value)`, but throws for symbols.
+pub fn Local.to_string<T: v8.IsValue>(l: v8.Local<T>, s: v8.Scope<v8.InContext>) -> Option<v8.Local<v8.String>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.value_to_string(l.raw, here(s)))
+}
+
+/// A description for people. It never runs JavaScript.
+pub fn Local.to_detail_string<T: v8.IsValue>(l: v8.Local<T>, s: v8.Scope<v8.InContext>) -> Option<v8.Local<v8.String>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.value_to_detail_string(l.raw, here(s)))
+}
+
+pub fn Local.to_number<T: v8.IsValue>(l: v8.Local<T>, s: v8.Scope<v8.InContext>) -> Option<v8.Local<v8.Number>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.value_to_number(l.raw, here(s)))
+}
+
+pub fn Local.to_integer<T: v8.IsValue>(l: v8.Local<T>, s: v8.Scope<v8.InContext>) -> Option<v8.Local<v8.Integer>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.value_to_integer(l.raw, here(s)))
+}
+
+/// Wraps primitives, like `Object(value)`. Throws for `null` and `undefined`.
+pub fn Local.to_object<T: v8.IsValue>(l: v8.Local<T>, s: v8.Scope<v8.InContext>) -> Option<v8.Local<v8.Object>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.value_to_object(l.raw, here(s)))
+}
+
+/// Converts like `Boolean(value)`.
+pub fn Local.boolean_value<T: v8.IsValue, C>(l: v8.Local<T>, s: v8.Scope<C>) -> bool needs { v8.Sys } {
+    v8.Sys.value_boolean_value(l.raw, s.isolate)
+}
+
+/// Converts like `Number(value)`. `.None` means that the conversion threw.
+pub fn Local.number_value<T: v8.IsValue>(l: v8.Local<T>, s: v8.Scope<v8.InContext>) -> Option<f64> needs { v8.Sys } {
+    let out = v8.MaybeF64 { has_value: false, value: 0.0 }
+    v8.Sys.value_number_value(l.raw, here(s), mut out)
+    if out.has_value { .Some(out.value) } else { .None }
+}
+
+pub fn Local.integer_value<T: v8.IsValue>(l: v8.Local<T>, s: v8.Scope<v8.InContext>) -> Option<i64> needs { v8.Sys } {
+    let out = v8.MaybeI64 { has_value: false, value: 0 }
+    v8.Sys.value_integer_value(l.raw, here(s), mut out)
+    if out.has_value { .Some(out.value) } else { .None }
+}
+
+/// Converts like `value >>> 0`.
+pub fn Local.uint32_value<T: v8.IsValue>(l: v8.Local<T>, s: v8.Scope<v8.InContext>) -> Option<u32> needs { v8.Sys } {
+    let out = v8.MaybeU32 { has_value: false, value: 0 }
+    v8.Sys.value_uint32_value(l.raw, here(s), mut out)
+    if out.has_value { .Some(out.value) } else { .None }
+}
+
+/// Converts like `value | 0`.
+pub fn Local.int32_value<T: v8.IsValue>(l: v8.Local<T>, s: v8.Scope<v8.InContext>) -> Option<i32> needs { v8.Sys } {
+    let out = v8.MaybeI32 { has_value: false, value: 0 }
+    v8.Sys.value_int32_value(l.raw, here(s), mut out)
+    if out.has_value { .Some(out.value) } else { .None }
+}
+
+/// `value instanceof constructor` in JavaScript.
+pub fn Local.instance_of<T: v8.IsValue, U: v8.IsObject>(
+    l: v8.Local<T>,
+    s: v8.Scope<v8.InContext>,
+    constructor: v8.Local<U>,
+) -> Option<bool> needs { v8.Sys } {
+    let out = v8.MaybeBool { has_value: false, value: false }
+    v8.Sys.value_instance_of(l.raw, here(s), constructor.raw, mut out)
+    if out.has_value { .Some(out.value) } else { .None }
+}
+
+/// `typeof value` in JavaScript.
+pub fn Local.type_of<T: v8.IsValue, C>(l: v8.Local<T>, s: v8.Scope<C>) -> v8.Local<v8.String> needs { v8.Sys } {
+    wrap(s, v8.Sys.value_type_of(l.raw, s.isolate))
+}
+
+/// A hash that is equal for values that are `strict_equals`.
+pub fn Local.get_hash<T: v8.IsValue>(l: v8.Local<T>) -> u32 needs { v8.Sys } {
+    v8.Sys.value_get_hash(l.raw)
+}

@@ -1,0 +1,195 @@
+/// Contexts, scripts, JSON and exceptions.
+namespace v8
+
+/// Where a script comes from.
+pub struct ScriptOrigin {
+    /// Appears in stack traces.
+    resource_name: v8.Local<v8.String>
+    /// The position of the script in the resource.
+    line_offset: i32 = 0
+    column_offset: i32 = 0
+}
+
+/// Makes a context: a global object with its own set of JavaScript built-ins.
+pub fn Context.new<C>(s: v8.Scope<C>) -> v8.Local<v8.Context> needs { v8.Sys } {
+    wrap(s, v8.Sys.context_new(s.isolate, .None, .None, .None))
+}
+
+/// Makes a context whose global object is an instance of `global_template`.
+pub fn Context.from_template<C>(s: v8.Scope<C>, global_template: v8.Local<v8.ObjectTemplate>) -> v8.Local<v8.Context> needs { v8.Sys } {
+    wrap(s, v8.Sys.context_new(s.isolate, .Some(global_template.raw), .None, .None))
+}
+
+/// The global object: `globalThis` in JavaScript.
+pub fn Context.global<C>(c: v8.Local<v8.Context>, s: v8.Scope<C>) -> v8.Local<v8.Object> needs { v8.Sys } {
+    wrap(s, v8.Sys.context_global(c.raw))
+}
+
+/// Contexts with the same token can use each other's objects.
+pub fn Context.get_security_token<C>(c: v8.Local<v8.Context>, s: v8.Scope<C>) -> v8.Local<v8.Value> needs { v8.Sys } {
+    wrap(s, v8.Sys.context_get_security_token(c.raw))
+}
+
+pub fn Context.set_security_token<T: v8.IsValue>(c: v8.Local<v8.Context>, token: v8.Local<T>) needs { v8.Sys } {
+    v8.Sys.context_set_security_token(c.raw, token.raw)
+}
+
+pub fn Context.use_default_security_token(c: v8.Local<v8.Context>) needs { v8.Sys } {
+    v8.Sys.context_use_default_security_token(c.raw)
+}
+
+pub fn Scope.get_current_context(s: v8.Scope<v8.InContext>) -> v8.Local<v8.Context> needs { v8.Sys } {
+    wrap(s, v8.Sys.isolate_get_current_context(s.isolate))
+}
+
+/// The context that was entered last, or that of the microtask that is running.
+pub fn Scope.get_entered_or_microtask_context(s: v8.Scope<v8.InContext>) -> v8.Local<v8.Context> needs { v8.Sys } {
+    wrap(s, v8.Sys.isolate_get_entered_or_microtask_context(s.isolate))
+}
+
+/// Compiles a script. `.None` means a syntax error, which JavaScript throws.
+pub fn Script.compile(s: v8.Scope<v8.InContext>, source: v8.Local<v8.String>) -> Option<v8.Local<v8.Script>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.bv8_script_compile(here(s), source.raw, .None, 0, 0))
+}
+
+/// As `Script.compile`, with a name and position for stack traces.
+pub fn Script.compile_with_origin(s: v8.Scope<v8.InContext>, source: v8.Local<v8.String>, origin: v8.ScriptOrigin) -> Option<v8.Local<v8.Script>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.bv8_script_compile(here(s), source.raw, .Some(origin.resource_name.raw), origin.line_offset, origin.column_offset))
+}
+
+/// Runs the script. `.None` means that it threw an exception.
+pub fn Script.run(l: v8.Local<v8.Script>, s: v8.Scope<v8.InContext>) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.script_run(l.raw, here(s)))
+}
+
+/// The script without its context.
+pub fn Script.get_unbound_script<C>(l: v8.Local<v8.Script>, s: v8.Scope<C>) -> v8.Local<v8.UnboundScript> needs { v8.Sys } {
+    wrap(s, v8.Sys.script_get_unbound_script(l.raw))
+}
+
+pub fn Script.script_id(l: v8.Local<v8.Script>) -> i32 needs { v8.Sys } {
+    v8.Sys.script_script_id(l.raw)
+}
+
+/// Makes a script that runs in the context of this scope.
+pub fn UnboundScript.bind_to_current_context(l: v8.Local<v8.UnboundScript>, s: v8.Scope<v8.InContext>) -> v8.Local<v8.Script> needs { v8.Sys } {
+    wrap(s, v8.Sys.unbound_script_bind_to_current_context(l.raw))
+}
+
+pub fn UnboundScript.script_id(l: v8.Local<v8.UnboundScript>) -> i32 needs { v8.Sys } {
+    v8.Sys.unbound_script_script_id(l.raw)
+}
+
+/// `JSON.parse` in JavaScript.
+pub fn json_parse(s: v8.Scope<v8.InContext>, text: v8.Local<v8.String>) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.json_parse(here(s), text.raw))
+}
+
+/// `JSON.stringify` in JavaScript.
+pub fn json_stringify<T: v8.IsValue>(s: v8.Scope<v8.InContext>, value: v8.Local<T>) -> Option<v8.Local<v8.String>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.json_stringify(here(s), value.raw))
+}
+
+/// Makes an `Error`. This does not throw it.
+pub fn error(s: v8.Scope<v8.InContext>, message: v8.Local<v8.String>) -> v8.Local<v8.Value> needs { v8.Sys } {
+    wrap(s, v8.Sys.exception_error(message.raw))
+}
+
+/// Makes a `RangeError`. This does not throw it.
+pub fn range_error(s: v8.Scope<v8.InContext>, message: v8.Local<v8.String>) -> v8.Local<v8.Value> needs { v8.Sys } {
+    wrap(s, v8.Sys.exception_range_error(message.raw))
+}
+
+/// Makes a `ReferenceError`. This does not throw it.
+pub fn reference_error(s: v8.Scope<v8.InContext>, message: v8.Local<v8.String>) -> v8.Local<v8.Value> needs { v8.Sys } {
+    wrap(s, v8.Sys.exception_reference_error(message.raw))
+}
+
+/// Makes a `SyntaxError`. This does not throw it.
+pub fn syntax_error(s: v8.Scope<v8.InContext>, message: v8.Local<v8.String>) -> v8.Local<v8.Value> needs { v8.Sys } {
+    wrap(s, v8.Sys.exception_syntax_error(message.raw))
+}
+
+/// Makes a `TypeError`. This does not throw it.
+pub fn type_error(s: v8.Scope<v8.InContext>, message: v8.Local<v8.String>) -> v8.Local<v8.Value> needs { v8.Sys } {
+    wrap(s, v8.Sys.exception_type_error(message.raw))
+}
+
+/// Describes where `exception` was thrown, or where this call is if it was not.
+pub fn exception_create_message<T: v8.IsValue>(s: v8.Scope<v8.InContext>, exception: v8.Local<T>) -> v8.Local<v8.Message> needs { v8.Sys } {
+    wrap(s, v8.Sys.exception_create_message(s.isolate, exception.raw))
+}
+
+/// The stack trace that V8 captured with the exception.
+pub fn exception_get_stack_trace<T: v8.IsValue, C>(s: v8.Scope<C>, exception: v8.Local<T>) -> Option<v8.Local<v8.StackTrace>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.exception_get_stack_trace(exception.raw))
+}
+
+/// `Error.captureStackTrace` in JavaScript.
+pub fn exception_capture_stack_trace<T: v8.IsObject>(s: v8.Scope<v8.InContext>, object: v8.Local<T>) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.exception_capture_stack_trace(here(s), object.raw))
+}
+
+/// The text of the message, such as `Uncaught Error: foo`.
+pub fn Message.get<C>(m: v8.Local<v8.Message>, s: v8.Scope<C>) -> v8.Local<v8.String> needs { v8.Sys } {
+    wrap(s, v8.Sys.message_get(m.raw))
+}
+
+pub fn Message.get_source_line(m: v8.Local<v8.Message>, s: v8.Scope<v8.InContext>) -> Option<v8.Local<v8.String>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.message_get_source_line(m.raw, here(s)))
+}
+
+pub fn Message.get_script_resource_name<C>(m: v8.Local<v8.Message>, s: v8.Scope<C>) -> v8.Local<v8.Value> needs { v8.Sys } {
+    wrap(s, v8.Sys.message_get_script_resource_name(m.raw))
+}
+
+/// The line, starting at 1.
+pub fn Message.get_line_number(m: v8.Local<v8.Message>, s: v8.Scope<v8.InContext>) -> i32 needs { v8.Sys } {
+    v8.Sys.message_get_line_number(m.raw, here(s))
+}
+
+/// The column, starting at 0.
+pub fn Message.get_start_column(m: v8.Local<v8.Message>) -> i32 needs { v8.Sys } {
+    v8.Sys.message_get_start_column(m.raw)
+}
+
+pub fn Message.get_end_column(m: v8.Local<v8.Message>) -> i32 needs { v8.Sys } {
+    v8.Sys.message_get_end_column(m.raw)
+}
+
+pub fn Message.get_stack_trace<C>(m: v8.Local<v8.Message>, s: v8.Scope<C>) -> Option<v8.Local<v8.StackTrace>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.message_get_stack_trace(m.raw))
+}
+
+/// The JavaScript stack now, with at most `frame_limit` frames.
+pub fn StackTrace.current_stack_trace<C>(s: v8.Scope<C>, frame_limit: i32) -> Option<v8.Local<v8.StackTrace>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.stack_trace_current_stack_trace(s.isolate, frame_limit))
+}
+
+pub fn StackTrace.get_frame_count(t: v8.Local<v8.StackTrace>) -> u64 needs { v8.Sys } {
+    v8.Sys.stack_trace_get_frame_count(t.raw).to_u64()
+}
+
+/// The frame at `index`. The innermost one is at 0.
+pub fn StackTrace.get_frame<C>(t: v8.Local<v8.StackTrace>, s: v8.Scope<C>, index: u64) -> Option<v8.Local<v8.StackFrame>> needs { v8.Sys } {
+    if index >= v8.StackTrace.get_frame_count(t) { return .None }
+    .Some(wrap(s, v8.Sys.stack_trace_get_frame(t.raw, s.isolate, index.to_u32())))
+}
+
+/// The line, starting at 1.
+pub fn StackFrame.get_line_number(f: v8.Local<v8.StackFrame>) -> i32 needs { v8.Sys } {
+    v8.Sys.stack_frame_get_line_number(f.raw)
+}
+
+/// The column, starting at 1.
+pub fn StackFrame.get_column(f: v8.Local<v8.StackFrame>) -> i32 needs { v8.Sys } {
+    v8.Sys.stack_frame_get_column(f.raw)
+}
+
+pub fn StackFrame.get_script_name<C>(f: v8.Local<v8.StackFrame>, s: v8.Scope<C>) -> Option<v8.Local<v8.String>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.stack_frame_get_script_name(f.raw))
+}
+
+pub fn StackFrame.get_function_name<C>(f: v8.Local<v8.StackFrame>, s: v8.Scope<C>) -> Option<v8.Local<v8.String>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.stack_frame_get_function_name(f.raw))
+}

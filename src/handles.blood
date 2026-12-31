@@ -1,0 +1,140 @@
+/// Handles: `Local<T>` and `Global<T>`.
+namespace v8
+
+/// A V8 handle as it crosses the C ABI. Only callback signatures mention it.
+@derive(Copy)
+@repr(transparent)
+pub struct Raw { priv raw: u64 }
+
+/// A `v8::Isolate*`.
+@derive(Copy, Eq)
+@repr(transparent)
+pub struct IsolatePtr { priv raw: u64 }
+
+/// A `v8::TryCatch*`.
+@derive(Copy)
+@repr(transparent)
+pub struct TryCatchPtr { priv raw: u64 }
+
+/// The bookkeeping in `src/shim.c` that outlives an isolate.
+@derive(Copy)
+@repr(transparent)
+pub struct AnnexPtr { priv raw: u64 }
+
+/// The internals of a `v8::ReturnValue`.
+@derive(Copy)
+@repr(transparent)
+pub struct SlotPtr { priv raw: u64 }
+
+/// Storage for a `v8::HandleScope`.
+@repr(C)
+pub struct HandleScopeBuffer { priv a: u64, priv b: u64, priv c: u64 }
+
+/// A `v8::ReturnValue`.
+@repr(C)
+pub struct ReturnSlot { priv slot: u64 }
+
+@repr(C)
+pub struct MaybeBool { priv has_value: bool, priv value: bool }
+
+@repr(C)
+pub struct MaybeF64 { priv has_value: bool, priv value: f64 }
+
+@repr(C)
+pub struct MaybeI64 { priv has_value: bool, priv value: i64 }
+
+@repr(C)
+pub struct MaybeI32 { priv has_value: bool, priv value: i32 }
+
+@repr(C)
+pub struct MaybeU32 { priv has_value: bool, priv value: u32 }
+
+/// What local handles borrow. Every handle scope has one, and it lives as long as the scope.
+pub struct Anchor { priv marker: u8 }
+
+/// A handle to a V8 object, valid while its handle scope is open.
+///
+/// The compiler refuses code that lets a `Local` outlive its scope. Copies are cheap: the handle is
+/// one pointer.
+@derive(Copy)
+pub struct Local<T> { priv raw: v8.Raw, priv scope: view v8.Anchor }
+
+/// A handle that keeps a V8 object alive independently of any scope.
+///
+/// It is linear: end it with `Global.reset`, before or after you dispose its isolate. Keep it on
+/// the thread of its isolate.
+pub linear struct Global<T> { priv raw: v8.Raw, priv annex: v8.AnnexPtr }
+
+/// Makes a persistent handle to the object behind `handle`.
+pub fn Global.new<T, C>(s: v8.Scope<C>, handle: v8.Local<T>) -> v8.Global<T> needs { v8.Sys } {
+    v8.Global<T> {
+        raw: v8.Sys.global_new(s.isolate, handle.raw)
+        annex: v8.Sys.bv8_global_retain(s.isolate)
+    }
+}
+
+/// Makes a local handle to the object behind `global`. Traps if `s` belongs to another isolate.
+pub fn Local.new<T, C>(s: v8.Scope<C>, global: v8.Global<T>) -> v8.Local<T> needs { v8.Sys } {
+    assert v8.Sys.bv8_global_belongs_to(global.annex, s.isolate)
+    wrap(s, v8.Sys.local_new(s.isolate, global.raw))
+}
+
+/// Releases the persistent handle.
+pub fn Global.reset<T>(move global: v8.Global<T>) needs { v8.Sys } {
+    let v8.Global { raw, annex } = move global
+    v8.Sys.bv8_global_release(annex, raw)
+}
+
+/// Whether two handles refer to the same object. For primitives, use `strict_equals`.
+pub fn Local.is_same<A: v8.IsData, B: v8.IsData>(a: v8.Local<A>, b: v8.Local<B>) -> bool needs { v8.Sys } {
+    v8.Sys.data_eq(a.raw, b.raw)
+}
+
+/// Views any data as `v8.Data`.
+pub fn Local.to_data<T: v8.IsData>(l: v8.Local<T>) -> v8.Local<v8.Data> {
+    v8.Local<v8.Data> { raw: l.raw, scope: l.scope }
+}
+
+/// Views any value as `v8.Value`.
+pub fn Local.to_value<T: v8.IsValue>(l: v8.Local<T>) -> v8.Local<v8.Value> {
+    v8.Local<v8.Value> { raw: l.raw, scope: l.scope }
+}
+
+/// Views a function, array or other object as a plain `v8.Object`.
+pub fn Local.as_object<T: v8.IsObject>(l: v8.Local<T>) -> v8.Local<v8.Object> {
+    v8.Local<v8.Object> { raw: l.raw, scope: l.scope }
+}
+
+/// Binds a new V8 handle to the scope that is open. Every operation that makes a V8 handle takes
+/// the scope as an argument, because V8 always allocates in the innermost one. `Scope.nested`
+/// borrows the outer scope mutably, so the compiler refuses to pass an outer scope here meanwhile.
+priv fn wrap<T, C>(s: v8.Scope<C>, raw: v8.Raw) -> v8.Local<T> {
+    v8.Local<T> { raw, scope: s.anchor }
+}
+
+priv fn wrap_option<T, C>(s: v8.Scope<C>, raw: Option<v8.Raw>) -> Option<v8.Local<T>> {
+    let .Some(raw) = raw else { return .None }
+    .Some(wrap(s, raw))
+}
+
+priv fn raw_option<T>(l: Option<v8.Local<T>>) -> Option<v8.Raw> {
+    let .Some(l) = l else { return .None }
+    .Some(l.raw)
+}
+
+priv fn raws<T>(ls: [v8.Local<T>]) -> Vec<v8.Raw> {
+    [l.raw for l in ls]
+}
+
+priv fn checked_cast<T: v8.IsData, U: v8.HasKind>(l: v8.Local<T>) -> Option<v8.Local<U>> needs { v8.Sys } {
+    if has_kind(l.raw, U.kind()) { .Some(v8.Local<U> { raw: l.raw, scope: l.scope }) } else { .None }
+}
+
+/// Translates `MaybeBool`: `.None` means that JavaScript threw an exception.
+priv fn maybe_bool(code: i32) -> Option<bool> {
+    match code {
+        0 => .Some(false)
+        1 => .Some(true)
+        _ => .None
+    }
+}

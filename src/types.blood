@@ -1,0 +1,551 @@
+/// Handle types and the traits that relate them.
+///
+/// V8's classes form a hierarchy. Here each class is an empty marker type for `Local<T>` and
+/// `Global<T>`, and a trait marks the types that have a base class. `v8.String` implements
+/// `IsData`, `IsValue`, `IsPrimitive` and `IsName`, so a function that takes
+/// `Local<T>` with `T: IsName` accepts it as is.
+namespace v8
+
+/// Types that derive from `v8::Data`.
+pub trait IsData { fn is_data() -> bool }
+
+/// Types that derive from `v8::Value`.
+pub trait IsValue { fn is_value() -> bool }
+
+/// Types that derive from `v8::Primitive`.
+pub trait IsPrimitive { fn is_primitive() -> bool }
+
+/// Types that derive from `v8::Name`: strings and symbols.
+pub trait IsName { fn is_name() -> bool }
+
+/// Types that derive from `v8::Object`.
+pub trait IsObject { fn is_object() -> bool }
+
+/// Types that derive from `v8::Template`.
+pub trait IsTemplate { fn is_template() -> bool }
+
+/// Types that V8 can check at run time, for `try_from`.
+pub trait HasKind { fn kind() -> v8.Kind }
+
+/// A type that V8 can check at run time.
+@derive(Copy, Eq)
+pub enum Kind {
+    Value
+    Primitive
+    Name
+    String
+    Symbol
+    Boolean
+    Number
+    Integer
+    Int32
+    Uint32
+    BigInt
+    Object
+    Array
+    ArrayBuffer
+    ArrayBufferView
+    Date
+    Function
+    Map
+    NumberObject
+    Promise
+    Proxy
+    RegExp
+    Set
+    TypedArray
+    Uint8Array
+    Context
+    FixedArray
+    FunctionTemplate
+    Module
+    ModuleRequest
+    ObjectTemplate
+    Private
+}
+
+/// Any V8 data, including values and templates.
+pub struct Data { priv marker: u8 }
+
+impl v8.IsData for v8.Data { fn is_data() -> bool { true } }
+
+/// The `v8::Value` class.
+pub struct Value { priv marker: u8 }
+
+impl v8.IsData for v8.Value { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Value { fn is_value() -> bool { true } }
+impl v8.HasKind for v8.Value { fn kind() -> v8.Kind { .Value } }
+
+/// Returns the same handle as a `Value`, or `.None` if it is not one.
+pub fn Value.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Primitive` class.
+pub struct Primitive { priv marker: u8 }
+
+impl v8.IsData for v8.Primitive { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Primitive { fn is_value() -> bool { true } }
+impl v8.IsPrimitive for v8.Primitive { fn is_primitive() -> bool { true } }
+impl v8.HasKind for v8.Primitive { fn kind() -> v8.Kind { .Primitive } }
+
+/// Returns the same handle as a `Primitive`, or `.None` if it is not one.
+pub fn Primitive.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Primitive>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Name` class.
+pub struct Name { priv marker: u8 }
+
+impl v8.IsData for v8.Name { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Name { fn is_value() -> bool { true } }
+impl v8.IsPrimitive for v8.Name { fn is_primitive() -> bool { true } }
+impl v8.IsName for v8.Name { fn is_name() -> bool { true } }
+impl v8.HasKind for v8.Name { fn kind() -> v8.Kind { .Name } }
+
+/// Returns the same handle as a `Name`, or `.None` if it is not one.
+pub fn Name.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Name>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::String` class.
+pub struct String { priv marker: u8 }
+
+impl v8.IsData for v8.String { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.String { fn is_value() -> bool { true } }
+impl v8.IsPrimitive for v8.String { fn is_primitive() -> bool { true } }
+impl v8.IsName for v8.String { fn is_name() -> bool { true } }
+impl v8.HasKind for v8.String { fn kind() -> v8.Kind { .String } }
+
+/// Returns the same handle as a `String`, or `.None` if it is not one.
+pub fn String.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.String>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Symbol` class.
+pub struct Symbol { priv marker: u8 }
+
+impl v8.IsData for v8.Symbol { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Symbol { fn is_value() -> bool { true } }
+impl v8.IsPrimitive for v8.Symbol { fn is_primitive() -> bool { true } }
+impl v8.IsName for v8.Symbol { fn is_name() -> bool { true } }
+impl v8.HasKind for v8.Symbol { fn kind() -> v8.Kind { .Symbol } }
+
+/// Returns the same handle as a `Symbol`, or `.None` if it is not one.
+pub fn Symbol.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Symbol>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Boolean` class.
+pub struct Boolean { priv marker: u8 }
+
+impl v8.IsData for v8.Boolean { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Boolean { fn is_value() -> bool { true } }
+impl v8.IsPrimitive for v8.Boolean { fn is_primitive() -> bool { true } }
+impl v8.HasKind for v8.Boolean { fn kind() -> v8.Kind { .Boolean } }
+
+/// Returns the same handle as a `Boolean`, or `.None` if it is not one.
+pub fn Boolean.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Boolean>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Number` class.
+pub struct Number { priv marker: u8 }
+
+impl v8.IsData for v8.Number { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Number { fn is_value() -> bool { true } }
+impl v8.IsPrimitive for v8.Number { fn is_primitive() -> bool { true } }
+impl v8.HasKind for v8.Number { fn kind() -> v8.Kind { .Number } }
+
+/// Returns the same handle as a `Number`, or `.None` if it is not one.
+pub fn Number.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Number>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Integer` class.
+pub struct Integer { priv marker: u8 }
+
+impl v8.IsData for v8.Integer { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Integer { fn is_value() -> bool { true } }
+impl v8.IsPrimitive for v8.Integer { fn is_primitive() -> bool { true } }
+impl v8.HasKind for v8.Integer { fn kind() -> v8.Kind { .Integer } }
+
+/// Returns the same handle as an `Integer`, or `.None` if it is not one.
+pub fn Integer.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Integer>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Int32` class.
+pub struct Int32 { priv marker: u8 }
+
+impl v8.IsData for v8.Int32 { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Int32 { fn is_value() -> bool { true } }
+impl v8.IsPrimitive for v8.Int32 { fn is_primitive() -> bool { true } }
+impl v8.HasKind for v8.Int32 { fn kind() -> v8.Kind { .Int32 } }
+
+/// Returns the same handle as an `Int32`, or `.None` if it is not one.
+pub fn Int32.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Int32>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Uint32` class.
+pub struct Uint32 { priv marker: u8 }
+
+impl v8.IsData for v8.Uint32 { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Uint32 { fn is_value() -> bool { true } }
+impl v8.IsPrimitive for v8.Uint32 { fn is_primitive() -> bool { true } }
+impl v8.HasKind for v8.Uint32 { fn kind() -> v8.Kind { .Uint32 } }
+
+/// Returns the same handle as a `Uint32`, or `.None` if it is not one.
+pub fn Uint32.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Uint32>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::BigInt` class.
+pub struct BigInt { priv marker: u8 }
+
+impl v8.IsData for v8.BigInt { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.BigInt { fn is_value() -> bool { true } }
+impl v8.IsPrimitive for v8.BigInt { fn is_primitive() -> bool { true } }
+impl v8.HasKind for v8.BigInt { fn kind() -> v8.Kind { .BigInt } }
+
+/// Returns the same handle as a `BigInt`, or `.None` if it is not one.
+pub fn BigInt.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.BigInt>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Object` class.
+pub struct Object { priv marker: u8 }
+
+impl v8.IsData for v8.Object { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Object { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.Object { fn is_object() -> bool { true } }
+impl v8.HasKind for v8.Object { fn kind() -> v8.Kind { .Object } }
+
+/// Returns the same handle as an `Object`, or `.None` if it is not one.
+pub fn Object.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Object>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Array` class.
+pub struct Array { priv marker: u8 }
+
+impl v8.IsData for v8.Array { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Array { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.Array { fn is_object() -> bool { true } }
+impl v8.HasKind for v8.Array { fn kind() -> v8.Kind { .Array } }
+
+/// Returns the same handle as an `Array`, or `.None` if it is not one.
+pub fn Array.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Array>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::ArrayBuffer` class.
+pub struct ArrayBuffer { priv marker: u8 }
+
+impl v8.IsData for v8.ArrayBuffer { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.ArrayBuffer { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.ArrayBuffer { fn is_object() -> bool { true } }
+impl v8.HasKind for v8.ArrayBuffer { fn kind() -> v8.Kind { .ArrayBuffer } }
+
+/// Returns the same handle as an `ArrayBuffer`, or `.None` if it is not one.
+pub fn ArrayBuffer.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.ArrayBuffer>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::ArrayBufferView` class.
+pub struct ArrayBufferView { priv marker: u8 }
+
+impl v8.IsData for v8.ArrayBufferView { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.ArrayBufferView { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.ArrayBufferView { fn is_object() -> bool { true } }
+impl v8.HasKind for v8.ArrayBufferView { fn kind() -> v8.Kind { .ArrayBufferView } }
+
+/// Returns the same handle as an `ArrayBufferView`, or `.None` if it is not one.
+pub fn ArrayBufferView.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.ArrayBufferView>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Date` class.
+pub struct Date { priv marker: u8 }
+
+impl v8.IsData for v8.Date { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Date { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.Date { fn is_object() -> bool { true } }
+impl v8.HasKind for v8.Date { fn kind() -> v8.Kind { .Date } }
+
+/// Returns the same handle as a `Date`, or `.None` if it is not one.
+pub fn Date.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Date>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Function` class.
+pub struct Function { priv marker: u8 }
+
+impl v8.IsData for v8.Function { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Function { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.Function { fn is_object() -> bool { true } }
+impl v8.HasKind for v8.Function { fn kind() -> v8.Kind { .Function } }
+
+/// Returns the same handle as a `Function`, or `.None` if it is not one.
+pub fn Function.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Function>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Map` class.
+pub struct Map { priv marker: u8 }
+
+impl v8.IsData for v8.Map { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Map { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.Map { fn is_object() -> bool { true } }
+impl v8.HasKind for v8.Map { fn kind() -> v8.Kind { .Map } }
+
+/// Returns the same handle as a `Map`, or `.None` if it is not one.
+pub fn Map.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Map>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::NumberObject` class.
+pub struct NumberObject { priv marker: u8 }
+
+impl v8.IsData for v8.NumberObject { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.NumberObject { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.NumberObject { fn is_object() -> bool { true } }
+impl v8.HasKind for v8.NumberObject { fn kind() -> v8.Kind { .NumberObject } }
+
+/// Returns the same handle as a `NumberObject`, or `.None` if it is not one.
+pub fn NumberObject.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.NumberObject>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Promise` class.
+pub struct Promise { priv marker: u8 }
+
+impl v8.IsData for v8.Promise { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Promise { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.Promise { fn is_object() -> bool { true } }
+impl v8.HasKind for v8.Promise { fn kind() -> v8.Kind { .Promise } }
+
+/// Returns the same handle as a `Promise`, or `.None` if it is not one.
+pub fn Promise.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Promise>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Promise::Resolver` class.
+pub struct PromiseResolver { priv marker: u8 }
+
+impl v8.IsData for v8.PromiseResolver { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.PromiseResolver { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.PromiseResolver { fn is_object() -> bool { true } }
+
+/// The `v8::Proxy` class.
+pub struct Proxy { priv marker: u8 }
+
+impl v8.IsData for v8.Proxy { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Proxy { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.Proxy { fn is_object() -> bool { true } }
+impl v8.HasKind for v8.Proxy { fn kind() -> v8.Kind { .Proxy } }
+
+/// Returns the same handle as a `Proxy`, or `.None` if it is not one.
+pub fn Proxy.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Proxy>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::RegExp` class.
+pub struct RegExp { priv marker: u8 }
+
+impl v8.IsData for v8.RegExp { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.RegExp { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.RegExp { fn is_object() -> bool { true } }
+impl v8.HasKind for v8.RegExp { fn kind() -> v8.Kind { .RegExp } }
+
+/// Returns the same handle as a `RegExp`, or `.None` if it is not one.
+pub fn RegExp.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.RegExp>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Set` class.
+pub struct Set { priv marker: u8 }
+
+impl v8.IsData for v8.Set { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Set { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.Set { fn is_object() -> bool { true } }
+impl v8.HasKind for v8.Set { fn kind() -> v8.Kind { .Set } }
+
+/// Returns the same handle as a `Set`, or `.None` if it is not one.
+pub fn Set.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Set>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::TypedArray` class.
+pub struct TypedArray { priv marker: u8 }
+
+impl v8.IsData for v8.TypedArray { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.TypedArray { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.TypedArray { fn is_object() -> bool { true } }
+impl v8.HasKind for v8.TypedArray { fn kind() -> v8.Kind { .TypedArray } }
+
+/// Returns the same handle as a `TypedArray`, or `.None` if it is not one.
+pub fn TypedArray.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.TypedArray>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Uint8Array` class.
+pub struct Uint8Array { priv marker: u8 }
+
+impl v8.IsData for v8.Uint8Array { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Uint8Array { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.Uint8Array { fn is_object() -> bool { true } }
+impl v8.HasKind for v8.Uint8Array { fn kind() -> v8.Kind { .Uint8Array } }
+
+/// Returns the same handle as a `Uint8Array`, or `.None` if it is not one.
+pub fn Uint8Array.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Uint8Array>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Context` class.
+pub struct Context { priv marker: u8 }
+
+impl v8.IsData for v8.Context { fn is_data() -> bool { true } }
+impl v8.HasKind for v8.Context { fn kind() -> v8.Kind { .Context } }
+
+/// Returns the same handle as a `Context`, or `.None` if it is not one.
+pub fn Context.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Context>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::FixedArray` class.
+pub struct FixedArray { priv marker: u8 }
+
+impl v8.IsData for v8.FixedArray { fn is_data() -> bool { true } }
+impl v8.HasKind for v8.FixedArray { fn kind() -> v8.Kind { .FixedArray } }
+
+/// Returns the same handle as a `FixedArray`, or `.None` if it is not one.
+pub fn FixedArray.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.FixedArray>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::FunctionTemplate` class.
+pub struct FunctionTemplate { priv marker: u8 }
+
+impl v8.IsData for v8.FunctionTemplate { fn is_data() -> bool { true } }
+impl v8.IsTemplate for v8.FunctionTemplate { fn is_template() -> bool { true } }
+impl v8.HasKind for v8.FunctionTemplate { fn kind() -> v8.Kind { .FunctionTemplate } }
+
+/// Returns the same handle as a `FunctionTemplate`, or `.None` if it is not one.
+pub fn FunctionTemplate.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.FunctionTemplate>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Module` class.
+pub struct Module { priv marker: u8 }
+
+impl v8.IsData for v8.Module { fn is_data() -> bool { true } }
+impl v8.HasKind for v8.Module { fn kind() -> v8.Kind { .Module } }
+
+/// Returns the same handle as a `Module`, or `.None` if it is not one.
+pub fn Module.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Module>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::ModuleRequest` class.
+pub struct ModuleRequest { priv marker: u8 }
+
+impl v8.IsData for v8.ModuleRequest { fn is_data() -> bool { true } }
+impl v8.HasKind for v8.ModuleRequest { fn kind() -> v8.Kind { .ModuleRequest } }
+
+/// Returns the same handle as a `ModuleRequest`, or `.None` if it is not one.
+pub fn ModuleRequest.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.ModuleRequest>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::ObjectTemplate` class.
+pub struct ObjectTemplate { priv marker: u8 }
+
+impl v8.IsData for v8.ObjectTemplate { fn is_data() -> bool { true } }
+impl v8.IsTemplate for v8.ObjectTemplate { fn is_template() -> bool { true } }
+impl v8.HasKind for v8.ObjectTemplate { fn kind() -> v8.Kind { .ObjectTemplate } }
+
+/// Returns the same handle as an `ObjectTemplate`, or `.None` if it is not one.
+pub fn ObjectTemplate.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.ObjectTemplate>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::PrimitiveArray` class.
+pub struct PrimitiveArray { priv marker: u8 }
+
+impl v8.IsData for v8.PrimitiveArray { fn is_data() -> bool { true } }
+
+/// The `v8::Private` class.
+pub struct Private { priv marker: u8 }
+
+impl v8.IsData for v8.Private { fn is_data() -> bool { true } }
+impl v8.HasKind for v8.Private { fn kind() -> v8.Kind { .Private } }
+
+/// Returns the same handle as a `Private`, or `.None` if it is not one.
+pub fn Private.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Private>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Script` class.
+pub struct Script { priv marker: u8 }
+
+
+/// The `v8::Signature` class.
+pub struct Signature { priv marker: u8 }
+
+impl v8.IsData for v8.Signature { fn is_data() -> bool { true } }
+
+/// The `v8::UnboundScript` class.
+pub struct UnboundScript { priv marker: u8 }
+
+
+/// The `v8::Message` class.
+pub struct Message { priv marker: u8 }
+
+
+/// The `v8::StackTrace` class.
+pub struct StackTrace { priv marker: u8 }
+
+
+/// The `v8::StackFrame` class.
+pub struct StackFrame { priv marker: u8 }
+
+
+/// Asks V8 whether `raw` is of the given kind.
+priv fn has_kind(raw: v8.Raw, kind: v8.Kind) -> bool needs { v8.Sys } {
+    match kind {
+        .Value => v8.Sys.data_is_value(raw)
+        .Primitive => v8.Sys.data_is_primitive(raw)
+        .Name => v8.Sys.data_is_name(raw)
+        .String => v8.Sys.data_is_string(raw)
+        .Symbol => v8.Sys.data_is_symbol(raw)
+        .Boolean => v8.Sys.data_is_boolean(raw)
+        .Number => v8.Sys.data_is_number(raw)
+        .Integer => v8.Sys.data_is_value(raw) && (v8.Sys.value_is_int32(raw) || v8.Sys.value_is_uint32(raw))
+        .Int32 => v8.Sys.data_is_value(raw) && v8.Sys.value_is_int32(raw)
+        .Uint32 => v8.Sys.data_is_value(raw) && v8.Sys.value_is_uint32(raw)
+        .BigInt => v8.Sys.data_is_big_int(raw)
+        .Object => v8.Sys.data_is_value(raw) && v8.Sys.value_is_object(raw)
+        .Array => v8.Sys.data_is_value(raw) && v8.Sys.value_is_array(raw)
+        .ArrayBuffer => v8.Sys.data_is_value(raw) && v8.Sys.value_is_array_buffer(raw)
+        .ArrayBufferView => v8.Sys.data_is_value(raw) && v8.Sys.value_is_array_buffer_view(raw)
+        .Date => v8.Sys.data_is_value(raw) && v8.Sys.value_is_date(raw)
+        .Function => v8.Sys.data_is_value(raw) && v8.Sys.value_is_function(raw)
+        .Map => v8.Sys.data_is_value(raw) && v8.Sys.value_is_map(raw)
+        .NumberObject => v8.Sys.data_is_value(raw) && v8.Sys.value_is_number_object(raw)
+        .Promise => v8.Sys.data_is_value(raw) && v8.Sys.value_is_promise(raw)
+        .Proxy => v8.Sys.data_is_value(raw) && v8.Sys.value_is_proxy(raw)
+        .RegExp => v8.Sys.data_is_value(raw) && v8.Sys.value_is_reg_exp(raw)
+        .Set => v8.Sys.data_is_value(raw) && v8.Sys.value_is_set(raw)
+        .TypedArray => v8.Sys.data_is_value(raw) && v8.Sys.value_is_typed_array(raw)
+        .Uint8Array => v8.Sys.data_is_value(raw) && v8.Sys.value_is_uint8_array(raw)
+        .Context => v8.Sys.data_is_context(raw)
+        .FixedArray => v8.Sys.data_is_fixed_array(raw)
+        .FunctionTemplate => v8.Sys.data_is_function_template(raw)
+        .Module => v8.Sys.data_is_module(raw)
+        .ModuleRequest => v8.Sys.data_is_module_request(raw)
+        .ObjectTemplate => v8.Sys.data_is_object_template(raw)
+        .Private => v8.Sys.data_is_private(raw)
+    }
+}

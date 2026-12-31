@@ -1,0 +1,216 @@
+// Ported from rusty_v8's tests/test_api.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+test "handle_scope_nested" {
+    provide { v8.Sys } {
+        let isolate = v8.Isolate.new(.{})
+        isolate.scope { s1 =>
+            s1.nested { _s2 => {} }
+        }
+        v8.Isolate.dispose(move isolate)
+    }
+}
+
+test "handle_scope_numbers" {
+    provide { v8.Sys } {
+        with_isolate { s =>
+            let l1 = v8.Integer.new(s, -123)
+            let l2 = v8.Integer.new_from_unsigned(s, 456)
+            s.nested { s =>
+                let l3 = v8.Number.new(s, 78.9)
+                assert v8.Int32.try_from(l1) is .Some(_)
+                assert v8.Uint32.try_from(l2) is .Some(_)
+                assert v8.Integer.value(l1) == -123
+                assert v8.Integer.value(l2) == 456
+                assert v8.Number.value(l3) == 78.9
+                assert v8.Number.value(v8.Number.try_from(l1).get()?) == -123.0
+                assert v8.Number.value(v8.Number.try_from(l2).get()?) == 456.0
+            }?
+        }?
+    }
+}
+
+test "global_handles" {
+    provide { v8.Sys } {
+        let isolate = v8.Isolate.new(.{})
+        defer v8.Isolate.dispose(move isolate)
+        let g1 = isolate.scope { s => v8.Global.new(s, v8.String.new(s, "bla")) }
+        defer v8.Global.reset(move g1)
+        let g2 = isolate.scope { s => v8.Global.new(s, v8.Integer.new(s, 123)) }
+        defer v8.Global.reset(move g2)
+        let g3 = isolate.scope { s => v8.Global.new(s, v8.Local.new(s, g2)) }
+        defer v8.Global.reset(move g3)
+        isolate.scope { s =>
+            assert v8.String.to_str_lossy(v8.Local.new(s, g1), s) == "bla"
+            assert v8.Integer.value(v8.Local.new(s, g2)) == 123
+            assert v8.Integer.value(v8.Local.new(s, g3)) == 123
+            assert v8.Local.new(s, g2).is_same(v8.Local.new(s, g3))
+        }
+    }
+}
+
+test "global_handle_drop" {
+    provide { v8.Sys } {
+        let isolate = v8.Isolate.new(.{})
+        let g1 = isolate.scope { s => v8.Global.new(s, v8.String.new(s, "foo")) }
+        let g2 = isolate.scope { s => v8.Global.new(s, v8.Local.new(s, g1)) }
+        // One global goes before its isolate, the other after it.
+        v8.Global.reset(move g1)
+        v8.Isolate.dispose(move isolate)
+        v8.Global.reset(move g2)
+    }
+}
+
+test "escapable_handle_scope" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let number: Option<v8.Local<v8.Number>> = s.escapable { inner, out =>
+                out.set(v8.Number.new(inner, 78.9))
+            }
+            assert v8.Number.value(number.get()?) == 78.9
+
+            let string: Option<v8.Local<v8.String>> = s.escapable { inner, out =>
+                out.set(v8.String.new(inner, "Hello 🦕 world!"))
+            }
+            assert v8.String.to_str_lossy(string.get()?, s) == "Hello 🦕 world!"
+
+            let string: Option<v8.Local<v8.String>> = s.escapable { inner, out =>
+                let nested: Option<v8.Local<v8.String>> = inner.escapable { innermost, out =>
+                    out.set(v8.String.new(innermost, "Hello 🦕 world!"))
+                }
+                out.set(nested.get()?)
+            }?
+            assert v8.String.to_str_lossy(string.get()?, s) == "Hello 🦕 world!"
+
+            let nothing: Option<v8.Local<v8.String>> = s.escapable { _inner, _out => {} }
+            assert nothing is .None
+        }?
+    }
+}
+
+test "context_scope" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let context1 = s.get_current_context()
+            assert s.get_entered_or_microtask_context().is_same(context1)
+            let context2 = v8.Context.new(s)
+            assert !context1.is_same(context2)
+            s.enter(context2) { s =>
+                assert s.get_current_context().is_same(context2)
+                assert s.get_entered_or_microtask_context().is_same(context2)
+            }
+            assert s.get_current_context().is_same(context1)
+            assert s.get_entered_or_microtask_context().is_same(context1)
+        }
+    }
+}
+
+test "local_handle_deref" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let key = v8.String.new(s, "key")
+            let object = v8.Object.new(s)
+            assert object.get(s, key).get()?.is_undefined()
+        }?
+    }
+}
+
+test "try_catch" {
+    provide { v8.Sys } {
+        with_context { s =>
+            // Error thrown - should be caught.
+            s.try_catch { s, tc =>
+                assert eval(s, "throw new Error('foo')") is .None
+                assert tc.has_caught()
+                assert tc.exception(s) is .Some(_)
+                assert tc.stack_trace(s) is .Some(_)
+                let message = tc.message(s).get()?
+                assert v8.String.to_str_lossy(v8.Message.get(message, s), s) == "Uncaught Error: foo"
+            }?
+            // No error thrown.
+            s.try_catch { s, tc =>
+                assert eval(s, "1 + 1") is .Some(_)
+                assert !tc.has_caught()
+                assert tc.exception(s) is .None
+                assert tc.stack_trace(s) is .None
+                assert tc.message(s) is .None
+                assert !tc.rethrow()
+            }
+            // Rethrow and reset.
+            s.try_catch { s, tc1 =>
+                s.try_catch { s, tc2 =>
+                    let _ = eval(s, "throw 'bar'")
+                    assert tc2.has_caught()
+                    assert tc2.rethrow()
+                    tc2.reset()
+                    // Reset does not clear exception on rethrow.
+                    // https://chromium-review.googlesource.com/c/v8/v8/+/5050065
+                    assert tc2.has_caught()
+                }
+                assert tc1.has_caught()
+            }
+        }?
+    }
+}
+
+test "try_catch_caught_lifetime" {
+    provide { v8.Sys } {
+        with_context { s =>
+            // A local handle leaves the extent of the TryCatch through an escapable handle scope.
+            let caught_exc: Option<v8.Local<v8.Value>> = s.escapable { s, out =>
+                s.try_catch { s, tc =>
+                    s.throw_exception(v8.type_error(s, v8.String.new(s, "DANG!")))
+                    out.set(tc.exception(s).get()?)
+                }?
+            }?
+            let caught_msg: Option<v8.Local<v8.Message>> = s.escapable { s, out =>
+                s.try_catch { s, tc =>
+                    s.throw_exception(v8.type_error(s, v8.String.new(s, "DANG!")))
+                    out.set(tc.message(s).get()?)
+                }?
+            }?
+            assert caught_exc.get()?.to_str_lossy(s).contains("DANG")
+            let text = v8.Message.get(caught_msg.get()?, s)
+            assert v8.String.to_str_lossy(text, s).contains("DANG")
+        }?
+    }
+}
+
+test "throw_exception" {
+    provide { v8.Sys } {
+        with_context { s =>
+            s.try_catch { s, tc =>
+                s.throw_exception(v8.String.new(s, "boom"))
+                assert tc.has_caught()
+                assert tc.exception(s).get()?.strict_equals(v8.String.new(s, "boom"))
+            }?
+        }?
+    }
+}
+
+// Only that the setting is accepted: the callback near the limit is not bound yet.
+test "heap_limits" {
+    provide { v8.Sys } {
+        let isolate = v8.Isolate.new(.{ max_heap_bytes: 10 * 1024 * 1024 })
+        defer v8.Isolate.dispose(move isolate)
+        isolate.scope { s =>
+            let context = v8.Context.new(s)
+            s.enter(context) { s => assert eval(s, "[1, 2, 3].length") is .Some(_) }
+        }
+    }
+}
+
+test "get_version" {
+    provide { v8.Sys } {
+        assert v8.get_version() == "15.8.62.23-rusty"
+    }
+}
+
+test "low_memory_notification" {
+    provide { v8.Sys } {
+        with_isolate { s =>
+            s.low_memory_notification()
+        }
+    }
+}

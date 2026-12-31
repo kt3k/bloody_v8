@@ -1,0 +1,124 @@
+/// Isolates and process-wide settings.
+namespace v8
+
+/// An instance of the V8 engine, with its own heap.
+///
+/// It is linear: end it with `Isolate.dispose`. Use it on the thread that made it.
+pub linear struct Isolate { priv ptr: v8.IsolatePtr }
+
+/// Settings for a new isolate.
+pub struct CreateParams {
+    /// Initial heap size in bytes. Applies only if `max_heap_bytes` is not 0.
+    initial_heap_bytes: u64 = 0
+    /// Heap limit in bytes, or 0 for V8's default.
+    max_heap_bytes: u64 = 0
+}
+
+/// When V8 runs microtasks.
+@derive(Copy, Eq, Show)
+pub enum MicrotasksPolicy {
+    /// Only when the program asks for it.
+    Explicit
+    /// While a `MicrotasksScope` is open.
+    Scoped
+    /// When the outermost call into JavaScript returns.
+    Auto
+}
+
+/// The version of V8, such as `15.8.62.23`.
+pub fn get_version() -> str needs { v8.Sys } {
+    let out: [u8; 64] = [0; 64]
+    let n = v8.Sys.bv8_version(mut out)
+    std.text.from_utf8_lossy(out[..n])
+}
+
+/// Sets V8 flags, separated by spaces, for the whole process.
+///
+/// Returns false and does nothing if an isolate was already made: V8 freezes its flags then.
+pub fn set_flags_from_string(flags: str) -> bool needs { v8.Sys } {
+    v8.Sys.bv8_set_flags(flags)
+}
+
+/// Makes an isolate. The first one also initializes V8.
+pub fn Isolate.new(params: v8.CreateParams) -> v8.Isolate needs { v8.Sys } {
+    v8.Isolate { ptr: v8.Sys.bv8_isolate_new(params.initial_heap_bytes, params.max_heap_bytes) }
+}
+
+/// Frees the isolate and its heap.
+pub fn Isolate.dispose(move isolate: v8.Isolate) needs { v8.Sys } {
+    let v8.Isolate { ptr } = move isolate
+    v8.Sys.bv8_isolate_dispose(ptr)
+}
+
+pub fn Isolate.get_microtasks_policy(isolate: v8.Isolate) -> v8.MicrotasksPolicy needs { v8.Sys } {
+    policy_from(v8.Sys.isolate_get_microtasks_policy(isolate.ptr))
+}
+
+pub fn Isolate.set_microtasks_policy(mut isolate: v8.Isolate, policy: v8.MicrotasksPolicy) needs { v8.Sys } {
+    v8.Sys.isolate_set_microtasks_policy(isolate.ptr, policy_code(policy))
+}
+
+/// Runs one task that V8 has queued for this thread. Returns false if there was none.
+pub fn Isolate.pump_message_loop(mut isolate: v8.Isolate) -> bool needs { v8.Sys } {
+    v8.Sys.isolate_enter(isolate.ptr)
+    let ran = v8.Sys.bv8_pump_message_loop(isolate.ptr)
+    v8.Sys.isolate_exit(isolate.ptr)
+    ran
+}
+
+pub fn Scope.get_microtasks_policy<C>(s: v8.Scope<C>) -> v8.MicrotasksPolicy needs { v8.Sys } {
+    policy_from(v8.Sys.isolate_get_microtasks_policy(s.isolate))
+}
+
+pub fn Scope.set_microtasks_policy<C>(s: v8.Scope<C>, policy: v8.MicrotasksPolicy) needs { v8.Sys } {
+    v8.Sys.isolate_set_microtasks_policy(s.isolate, policy_code(policy))
+}
+
+/// Runs the queued microtasks.
+pub fn Scope.perform_microtask_checkpoint<C>(s: v8.Scope<C>) needs { v8.Sys } {
+    v8.Sys.isolate_perform_microtask_checkpoint(s.isolate)
+}
+
+pub fn Scope.enqueue_microtask<C>(s: v8.Scope<C>, function: v8.Local<v8.Function>) needs { v8.Sys } {
+    v8.Sys.isolate_enqueue_microtask(s.isolate, function.raw)
+}
+
+/// Throws `exception` in JavaScript. It takes effect when control returns to JavaScript.
+pub fn Scope.throw_exception<C, T: v8.IsValue>(s: v8.Scope<C>, exception: v8.Local<T>) needs { v8.Sys } {
+    let _ = v8.Sys.isolate_throw_exception(s.isolate, exception.raw)
+}
+
+/// Stops the JavaScript that is running as soon as control returns to it.
+pub fn Scope.terminate_execution<C>(s: v8.Scope<C>) needs { v8.Sys } {
+    v8.Sys.isolate_terminate_execution(s.isolate)
+}
+
+pub fn Scope.is_execution_terminating<C>(s: v8.Scope<C>) -> bool needs { v8.Sys } {
+    v8.Sys.isolate_is_execution_terminating(s.isolate)
+}
+
+/// Allows JavaScript to run again after `terminate_execution`.
+pub fn Scope.cancel_terminate_execution<C>(s: v8.Scope<C>) needs { v8.Sys } {
+    v8.Sys.isolate_cancel_terminate_execution(s.isolate)
+}
+
+/// Asks V8 to free as much memory as it can.
+pub fn Scope.low_memory_notification<C>(s: v8.Scope<C>) needs { v8.Sys } {
+    v8.Sys.isolate_low_memory_notification(s.isolate)
+}
+
+priv fn policy_from(code: i32) -> v8.MicrotasksPolicy {
+    match code {
+        0 => .Explicit
+        1 => .Scoped
+        _ => .Auto
+    }
+}
+
+priv fn policy_code(policy: v8.MicrotasksPolicy) -> i32 {
+    match policy {
+        .Explicit => 0
+        .Scoped => 1
+        .Auto => 2
+    }
+}

@@ -1,0 +1,134 @@
+// Ported from rusty_v8's tests/test_api.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+test "script_compile_and_run" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let source = v8.String.new(s, "'Hello ' + 13 + 'th planet'")
+            let script = v8.Script.compile(s, source).get()?
+            assert v8.Script.run(script, s).get()?.to_str_lossy(s) == "Hello 13th planet"
+        }?
+    }
+}
+
+// The checks of the position are ours: the original only runs the script.
+test "script_origin" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let origin = v8.ScriptOrigin { resource_name: v8.String.new(s, "foo.js"), line_offset: 4, column_offset: 5 }
+            let script = v8.Script.compile_with_origin(s, v8.String.new(s, "throw new Error('here')"), origin).get()?
+            s.try_catch { s, tc =>
+                assert v8.Script.run(script, s) is .None
+                let message = tc.message(s).get()?
+                assert v8.Message.get_script_resource_name(message, s).to_str_lossy(s) == "foo.js"
+                assert v8.Message.get_line_number(message, s) == 5
+                assert v8.Message.get_start_column(message) == 5
+            }?
+        }?
+    }
+}
+
+test "script_id" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let script = v8.Script.compile(s, v8.String.new(s, "1 + 2")).get()?
+            let id = v8.Script.script_id(script)
+            assert id > 0
+            assert v8.UnboundScript.script_id(v8.Script.get_unbound_script(script, s)) == id
+        }?
+    }
+}
+
+test "unbound_script_conversion" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let unbound: Option<v8.Local<v8.UnboundScript>> = s.escapable { s, out =>
+                let script = v8.Script.compile(s, v8.String.new(s, "'Hello ' + value")).get()?
+                out.set(v8.Script.get_unbound_script(script, s))
+            }?
+            let unbound = unbound.get()?
+            // Execute the script in another context.
+            let context = v8.Context.new(s)
+            s.enter(context) { s =>
+                let global = v8.Context.global(s.get_current_context(), s)
+                let _ = global.set(s, v8.String.new(s, "value"), v8.String.new(s, "world"))
+                let script = v8.UnboundScript.bind_to_current_context(unbound, s)
+                assert v8.Script.run(script, s).get()?.to_str_lossy(s) == "Hello world"
+            }?
+        }?
+    }
+}
+
+test "syntax error" {
+    provide { v8.Sys } {
+        with_context { s =>
+            s.try_catch { s, tc =>
+                assert v8.Script.compile(s, v8.String.new(s, "let let = 1")) is .None
+                assert tc.has_caught()
+                assert tc.exception(s).get()?.to_str_lossy(s).starts_with("SyntaxError")
+            }?
+        }?
+    }
+}
+
+test "exception" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let msg_in = v8.String.new(s, "This is a test error")
+            assert v8.error(s, msg_in).is_native_error()
+            assert v8.range_error(s, msg_in).is_native_error()
+            assert v8.reference_error(s, msg_in).is_native_error()
+            assert v8.syntax_error(s, msg_in).is_native_error()
+            let exception = v8.type_error(s, msg_in)
+            let message = v8.exception_create_message(s, exception)
+            let expected = v8.String.new(s, "Uncaught TypeError: This is a test error")
+            assert v8.Message.get(message, s).strict_equals(expected)
+            assert v8.exception_get_stack_trace(s, exception) is .None
+            let object = v8.Object.try_from(exception).get()?
+            assert v8.exception_capture_stack_trace(s, object) is .Some(_)
+        }?
+    }
+}
+
+// The original reads the variable through an interceptor. Interceptors are not bound yet, so this
+// gives the child context the global object of the parent instead.
+test "security_token" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let token = v8.Context.get_security_token(s.get_current_context(), s)
+            let _ = v8.Context.global(s.get_current_context(), s).set(s, v8.String.new(s, "variable"), v8.String.new(s, "value"))
+            let global = v8.Context.global(s.get_current_context(), s)
+            for shared in [true, false] {
+                let child = v8.Context.new(s)
+                if shared { v8.Context.set_security_token(child, token) }
+                s.enter(child) { s =>
+                    assert v8.Context.global(child, s).set(s, v8.String.new(s, "parent"), global) == .Some(true)
+                    s.try_catch { s, tc =>
+                        let result = eval(s, "parent.variable")
+                        if shared {
+                            assert !tc.has_caught()
+                            assert result.get()?.to_str_lossy(s) == "value"
+                        } else {
+                            assert tc.has_caught()
+                            assert tc.exception(s).get()?.to_str_lossy(s).contains("no access")
+                            assert result is .None
+                        }
+                    }?
+                }?
+            }
+        }?
+    }
+}
+
+// Not from rusty_v8. V8 calls into native/temporal here.
+test "Temporal" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let code = "Temporal.PlainDate.from('2026-12-31').add({ days: 1 }).toString()"
+            assert eval(s, code).get()?.to_str_lossy(s) == "2027-01-01"
+            let code = "Temporal.ZonedDateTime.from('2026-07-01T00:00[America/New_York]').offset"
+            assert eval(s, code).get()?.to_str_lossy(s) == "-04:00"
+        }?
+    }
+}

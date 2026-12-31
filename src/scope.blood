@@ -1,0 +1,315 @@
+/// Handle scopes, context scopes and exception scopes.
+///
+/// rusty_v8 opens these with macros and closes them with `Drop`. Here each one is a function that
+/// takes a closure: the scope is open while the closure runs. A failure in the closure closes the
+/// scope and reaches the caller.
+namespace v8
+
+/// Marks a `Scope` in which no context was entered. It can make primitives, templates and contexts.
+pub struct NoContext { priv marker: u8 }
+
+/// Marks a `Scope` with an entered context. It can also make objects and run scripts.
+pub struct InContext { priv marker: u8 }
+
+/// Access to an isolate with an open handle scope. New local handles belong to this scope.
+pub struct Scope<C> {
+    priv isolate: v8.IsolatePtr
+    /// The entered context. Only `Scope<InContext>` has one; elsewhere this is NULL.
+    priv context: v8.Raw
+    priv anchor: view v8.Anchor
+}
+
+/// Where the body of `Scope.escapable` or a callback leaves the handle that it returns.
+///
+/// It owns a handle in the outer scope, and `Escape.set` stores the object there.
+pub struct Escape<T> { priv slot: v8.Raw, priv filled: bool }
+
+/// An open `v8::TryCatch`.
+pub struct TryCatch { priv ptr: v8.TryCatchPtr }
+
+/// Enters the isolate and opens a handle scope.
+pub fn Isolate.scope<R: ?Discard>(mut isolate: v8.Isolate, body: (mut v8.Scope<v8.NoContext>) -> R fails E) -> R needs { v8.Sys } fails E {
+    v8.Sys.isolate_enter(isolate.ptr)
+    defer v8.Sys.isolate_exit(isolate.ptr)
+    let buffer = v8.HandleScopeBuffer { a: 0, b: 0, c: 0 }
+    v8.Sys.handle_scope_construct(mut buffer, isolate.ptr)
+    defer v8.Sys.handle_scope_destruct(mut buffer)
+    let anchor = v8.Anchor { marker: 0 }
+    let s = v8.Scope<v8.NoContext> { isolate: isolate.ptr, context: v8.Raw { raw: 0 }, anchor }
+    body(mut s)?
+}
+
+/// Opens a nested handle scope. V8 can free the handles made in it when `body` returns.
+pub fn Scope.nested<C, R: ?Discard>(mut s: v8.Scope<C>, body: (mut v8.Scope<C>) -> R fails E) -> R needs { v8.Sys } fails E {
+    let buffer = v8.HandleScopeBuffer { a: 0, b: 0, c: 0 }
+    v8.Sys.handle_scope_construct(mut buffer, s.isolate)
+    defer v8.Sys.handle_scope_destruct(mut buffer)
+    let anchor = v8.Anchor { marker: 0 }
+    let inner = v8.Scope<C> { isolate: s.isolate, context: s.context, anchor }
+    body(mut inner)?
+}
+
+/// Opens a nested handle scope from which one handle can escape: the one given to `Escape.set`.
+pub fn Scope.escapable<C, T>(
+    mut s: v8.Scope<C>,
+    body: (mut v8.Scope<C>, mut v8.Escape<T>) -> () fails E,
+) -> Option<v8.Local<T>> needs { v8.Sys } fails E {
+    let out = v8.Escape<T> { slot: v8.Sys.bv8_escape_slot(s.isolate), filled: false }
+    s.nested { inner =>
+        body(mut inner, mut out)?
+    }?
+    wrap_option(s, out.taken())
+}
+
+/// Chooses the handle that leaves the scope.
+pub fn Escape.set<T>(mut out: v8.Escape<T>, handle: v8.Local<T>) needs { v8.Sys } {
+    v8.Sys.bv8_escape(out.slot, handle.raw)
+    out.filled = true
+}
+
+priv fn Escape.taken<T>(out: v8.Escape<T>) -> Option<v8.Raw> {
+    if out.filled { .Some(out.slot) } else { .None }
+}
+
+/// Enters `context` while `body` runs. This does not open a handle scope.
+pub fn Scope.enter<C, R: ?Discard>(
+    mut s: v8.Scope<C>,
+    context: v8.Local<v8.Context>,
+    body: (mut v8.Scope<v8.InContext>) -> R fails E,
+) -> R needs { v8.Sys } fails E {
+    v8.Sys.context_enter(context.raw)
+    defer v8.Sys.context_exit(context.raw)
+    let inner = v8.Scope<v8.InContext> { isolate: s.isolate, context: context.raw, anchor: s.anchor }
+    body(mut inner)?
+}
+
+/// Runs `body` with an open `v8::TryCatch`: it catches what JavaScript throws meanwhile.
+/// This does not open a handle scope.
+pub fn Scope.try_catch<C, R: ?Discard>(
+    mut s: v8.Scope<C>,
+    body: (mut v8.Scope<C>, mut v8.TryCatch) -> R fails E,
+) -> R needs { v8.Sys } fails E {
+    let ptr = v8.Sys.bv8_try_catch_new(s.isolate)
+    defer v8.Sys.bv8_try_catch_delete(ptr)
+    let inner = v8.Scope<C> { isolate: s.isolate, context: s.context, anchor: s.anchor }
+    let tc = v8.TryCatch { ptr }
+    body(mut inner, mut tc)?
+}
+
+pub fn TryCatch.has_caught(tc: v8.TryCatch) -> bool needs { v8.Sys } {
+    v8.Sys.try_catch_has_caught(tc.ptr)
+}
+
+/// Whether JavaScript may still run in this isolate. False after `terminate_execution`.
+pub fn TryCatch.can_continue(tc: v8.TryCatch) -> bool needs { v8.Sys } {
+    v8.Sys.try_catch_can_continue(tc.ptr)
+}
+
+pub fn TryCatch.has_terminated(tc: v8.TryCatch) -> bool needs { v8.Sys } {
+    v8.Sys.try_catch_has_terminated(tc.ptr)
+}
+
+/// The exception that was caught.
+pub fn TryCatch.exception<C>(tc: v8.TryCatch, s: v8.Scope<C>) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.try_catch_exception(tc.ptr))
+}
+
+/// The `stack` property of the exception.
+pub fn TryCatch.stack_trace(tc: v8.TryCatch, s: v8.Scope<v8.InContext>) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.try_catch_stack_trace(tc.ptr, here(s)))
+}
+
+/// Describes the exception and where it was thrown.
+pub fn TryCatch.message<C>(tc: v8.TryCatch, s: v8.Scope<C>) -> Option<v8.Local<v8.Message>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.try_catch_message(tc.ptr))
+}
+
+/// Forgets the exception.
+pub fn TryCatch.reset(mut tc: v8.TryCatch) needs { v8.Sys } {
+    v8.Sys.try_catch_reset(tc.ptr)
+}
+
+/// Throws the exception again when `Scope.try_catch` returns. Returns false if there is none.
+pub fn TryCatch.rethrow(mut tc: v8.TryCatch) -> bool needs { v8.Sys } {
+    v8.Sys.try_catch_re_throw(tc.ptr) is .Some(_)
+}
+
+pub fn TryCatch.is_verbose(tc: v8.TryCatch) -> bool needs { v8.Sys } {
+    v8.Sys.try_catch_is_verbose(tc.ptr)
+}
+
+/// Whether to report caught exceptions to message listeners too.
+pub fn TryCatch.set_verbose(mut tc: v8.TryCatch, value: bool) needs { v8.Sys } {
+    v8.Sys.try_catch_set_verbose(tc.ptr, value)
+}
+
+/// Whether to make a `Message` for exceptions that are caught.
+pub fn TryCatch.set_capture_message(mut tc: v8.TryCatch, value: bool) needs { v8.Sys } {
+    v8.Sys.try_catch_set_capture_message(tc.ptr, value)
+}
+
+/// The context that is entered in this scope.
+priv fn here(s: v8.Scope<v8.InContext>) -> v8.Raw {
+    s.context
+}
+
+// Callbacks. Each `*_scope` function turns the arguments of a `@c_fn` into safe types.
+
+/// The arguments of a function callback, as V8 passes them.
+@derive(Copy)
+@repr(transparent)
+pub struct FunctionCallbackInfo { priv raw: u64 }
+
+/// The arguments of a call from JavaScript.
+pub struct FunctionCallbackArguments { priv info: v8.FunctionCallbackInfo, priv anchor: view v8.Anchor }
+
+/// The result of a callback: `undefined` until it is set.
+pub struct ReturnValue { priv slot: v8.ReturnSlot }
+
+/// Runs the body of a function callback.
+///
+/// ```blood
+/// @c_fn("app_double")
+/// pub fn double(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+///     v8.callback_scope(info) { s, args, rv =>
+///         rv.set_double((args.get(0).number_value(s) ?? 0.0) * 2.0)
+///     }
+/// }
+/// ```
+pub fn callback_scope(
+    info: v8.FunctionCallbackInfo,
+    body: (mut v8.Scope<v8.InContext>, v8.FunctionCallbackArguments, mut v8.ReturnValue) -> (),
+) needs { v8.Sys } {
+    let isolate = v8.Sys.function_callback_info_get_isolate(info)
+    let buffer = v8.HandleScopeBuffer { a: 0, b: 0, c: 0 }
+    v8.Sys.handle_scope_construct(mut buffer, isolate)
+    defer v8.Sys.handle_scope_destruct(mut buffer)
+    let anchor = v8.Anchor { marker: 0 }
+    let s = v8.Scope<v8.InContext> { isolate, context: v8.Sys.isolate_get_current_context(isolate), anchor }
+    let args = v8.FunctionCallbackArguments { info, anchor }
+    let slot = v8.Sys.function_callback_info_get_return_value(info)
+    let rv = v8.ReturnValue { slot: v8.ReturnSlot { slot: slot.raw } }
+    body(mut s, args, mut rv)
+}
+
+/// The number of arguments in the call.
+pub fn FunctionCallbackArguments.length(args: v8.FunctionCallbackArguments) -> u64 needs { v8.Sys } {
+    v8.Sys.function_callback_info_length(args.info).to_u64()
+}
+
+/// The argument at `index`, or `undefined` if the call has fewer arguments.
+pub fn FunctionCallbackArguments.get(args: v8.FunctionCallbackArguments, index: u64) -> v8.Local<v8.Value> needs { v8.Sys } {
+    let index = if index < args.length() { index.to_i32() } else { -1 }
+    v8.Local<v8.Value> { raw: v8.Sys.function_callback_info_get(args.info, index), scope: args.anchor }
+}
+
+pub fn FunctionCallbackArguments.this(args: v8.FunctionCallbackArguments) -> v8.Local<v8.Object> needs { v8.Sys } {
+    v8.Local<v8.Object> { raw: v8.Sys.function_callback_info_this(args.info), scope: args.anchor }
+}
+
+/// The value given to `Function.with_data` or `FunctionTemplate.with_data`.
+pub fn FunctionCallbackArguments.data(args: v8.FunctionCallbackArguments) -> v8.Local<v8.Value> needs { v8.Sys } {
+    v8.Local<v8.Value> { raw: v8.Sys.function_callback_info_data(args.info), scope: args.anchor }
+}
+
+/// `new.target` in JavaScript.
+pub fn FunctionCallbackArguments.new_target(args: v8.FunctionCallbackArguments) -> v8.Local<v8.Value> needs { v8.Sys } {
+    v8.Local<v8.Value> { raw: v8.Sys.function_callback_info_new_target(args.info), scope: args.anchor }
+}
+
+pub fn FunctionCallbackArguments.is_construct_call(args: v8.FunctionCallbackArguments) -> bool needs { v8.Sys } {
+    v8.Sys.function_callback_info_is_construct_call(args.info)
+}
+
+pub fn ReturnValue.set<T: v8.IsValue>(mut rv: v8.ReturnValue, value: v8.Local<T>) needs { v8.Sys } {
+    v8.Sys.return_value_value_set(mut rv.slot, value.raw)
+}
+
+pub fn ReturnValue.set_bool(mut rv: v8.ReturnValue, value: bool) needs { v8.Sys } {
+    v8.Sys.return_value_value_set_bool(mut rv.slot, value)
+}
+
+pub fn ReturnValue.set_int32(mut rv: v8.ReturnValue, value: i32) needs { v8.Sys } {
+    v8.Sys.return_value_value_set_int32(mut rv.slot, value)
+}
+
+pub fn ReturnValue.set_uint32(mut rv: v8.ReturnValue, value: u32) needs { v8.Sys } {
+    v8.Sys.return_value_value_set_uint32(mut rv.slot, value)
+}
+
+pub fn ReturnValue.set_double(mut rv: v8.ReturnValue, value: f64) needs { v8.Sys } {
+    v8.Sys.return_value_value_set_double(mut rv.slot, value)
+}
+
+pub fn ReturnValue.set_null(mut rv: v8.ReturnValue) needs { v8.Sys } {
+    v8.Sys.return_value_value_set_null(mut rv.slot)
+}
+
+pub fn ReturnValue.set_undefined(mut rv: v8.ReturnValue) needs { v8.Sys } {
+    v8.Sys.return_value_value_set_undefined(mut rv.slot)
+}
+
+pub fn ReturnValue.set_empty_string(mut rv: v8.ReturnValue) needs { v8.Sys } {
+    v8.Sys.return_value_value_set_empty_string(mut rv.slot)
+}
+
+/// The value set so far.
+pub fn ReturnValue.get<C>(mut rv: v8.ReturnValue, s: v8.Scope<C>) -> v8.Local<v8.Value> needs { v8.Sys } {
+    wrap(s, v8.Sys.return_value_value_get(mut rv.slot))
+}
+
+/// What V8 asks a module resolver for.
+pub struct ModuleRequestArguments {
+    /// The text after `from` or `import`.
+    specifier: v8.Local<v8.String>
+    import_attributes: v8.Local<v8.FixedArray>
+    /// The module that contains the import.
+    referrer: v8.Local<v8.Module>
+}
+
+/// Runs the body of a callback for `Module.instantiate_module`.
+///
+/// Leave the module in the `Escape`, or throw an exception and leave it empty.
+pub fn resolve_module_scope(
+    context: v8.Raw,
+    specifier: v8.Raw,
+    import_attributes: v8.Raw,
+    referrer: v8.Raw,
+    body: (mut v8.Scope<v8.InContext>, v8.ModuleRequestArguments, mut v8.Escape<v8.Module>) -> (),
+) -> Option<v8.Raw> needs { v8.Sys } {
+    let isolate = v8.Sys.bv8_isolate_current()
+    let out = v8.Escape<v8.Module> { slot: v8.Sys.bv8_escape_slot(isolate), filled: false }
+    let buffer = v8.HandleScopeBuffer { a: 0, b: 0, c: 0 }
+    v8.Sys.handle_scope_construct(mut buffer, isolate)
+    defer v8.Sys.handle_scope_destruct(mut buffer)
+    let anchor = v8.Anchor { marker: 0 }
+    let s = v8.Scope<v8.InContext> { isolate, context, anchor }
+    let request = v8.ModuleRequestArguments {
+        specifier: wrap(s, specifier)
+        import_attributes: wrap(s, import_attributes)
+        referrer: wrap(s, referrer)
+    }
+    body(mut s, request, mut out)
+    out.taken()
+}
+
+/// Runs the body of the evaluation steps of a synthetic module.
+///
+/// The value left in the `Escape` is the result of `Module.evaluate`: with top-level await, V8
+/// expects a resolved promise. Throw an exception and leave it empty to report a failure.
+pub fn synthetic_module_scope(
+    context: v8.Raw,
+    module: v8.Raw,
+    body: (mut v8.Scope<v8.InContext>, v8.Local<v8.Module>, mut v8.Escape<v8.Value>) -> (),
+) -> Option<v8.Raw> needs { v8.Sys } {
+    let isolate = v8.Sys.bv8_isolate_current()
+    let out = v8.Escape<v8.Value> { slot: v8.Sys.bv8_escape_slot(isolate), filled: false }
+    let buffer = v8.HandleScopeBuffer { a: 0, b: 0, c: 0 }
+    v8.Sys.handle_scope_construct(mut buffer, isolate)
+    defer v8.Sys.handle_scope_destruct(mut buffer)
+    let anchor = v8.Anchor { marker: 0 }
+    let s = v8.Scope<v8.InContext> { isolate, context, anchor }
+    let module: v8.Local<v8.Module> = wrap(s, module)
+    body(mut s, module, mut out)
+    out.taken()
+}

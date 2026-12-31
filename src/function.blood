@@ -1,0 +1,141 @@
+/// Functions and templates.
+namespace v8
+
+/// Settings for a function that calls into Blood.
+@derive(Copy)
+pub struct FunctionOptions {
+    /// What `FunctionCallbackArguments.data` returns. By default, `undefined`.
+    data: Option<v8.Local<v8.Value>> = .None
+    /// The `length` property.
+    length: i32 = 0
+    /// Whether JavaScript can call the function with `new`.
+    constructor_behavior: v8.ConstructorBehavior = .Allow
+}
+
+/// What `new` does with a function.
+@derive(Copy, Eq, Show)
+pub enum ConstructorBehavior { Throw, Allow }
+
+/// Makes a function that calls `callback`. Write its body with `v8.callback_scope`.
+pub fn Function.new(s: v8.Scope<v8.InContext>, callback: std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>) -> Option<v8.Local<v8.Function>> needs { v8.Sys } {
+    v8.Function.with_options(s, callback, .{})
+}
+
+pub fn Function.with_options(
+    s: v8.Scope<v8.InContext>,
+    callback: std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>,
+    options: v8.FunctionOptions,
+) -> Option<v8.Local<v8.Function>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.function_new(here(s), callback, raw_option(options.data), options.length, behavior_code(options.constructor_behavior), 0))
+}
+
+/// Calls the function with `recv` as `this`. `.None` means that it threw an exception.
+pub fn Function.call<R: v8.IsValue>(
+    f: v8.Local<v8.Function>,
+    s: v8.Scope<v8.InContext>,
+    recv: v8.Local<R>,
+    args: [v8.Local<v8.Value>],
+) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
+    let argv = raws(args)
+    wrap_option(s, v8.Sys.function_call(f.raw, here(s), recv.raw, argv.len().to_i32(), argv))
+}
+
+/// `new f(...args)` in JavaScript.
+pub fn Function.new_instance(f: v8.Local<v8.Function>, s: v8.Scope<v8.InContext>, args: [v8.Local<v8.Value>]) -> Option<v8.Local<v8.Object>> needs { v8.Sys } {
+    let argv = raws(args)
+    wrap_option(s, v8.Sys.function_new_instance(f.raw, here(s), argv.len().to_i32(), argv))
+}
+
+pub fn Function.get_name<C>(f: v8.Local<v8.Function>, s: v8.Scope<C>) -> v8.Local<v8.Value> needs { v8.Sys } {
+    wrap(s, v8.Sys.function_get_name(f.raw))
+}
+
+pub fn Function.set_name(f: v8.Local<v8.Function>, name: v8.Local<v8.String>) needs { v8.Sys } {
+    v8.Sys.function_set_name(f.raw, name.raw)
+}
+
+/// Makes a template for functions that call `callback`.
+pub fn FunctionTemplate.new<C>(s: v8.Scope<C>, callback: std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>) -> v8.Local<v8.FunctionTemplate> needs { v8.Sys } {
+    v8.FunctionTemplate.with_options(s, callback, .{})
+}
+
+pub fn FunctionTemplate.with_options<C>(
+    s: v8.Scope<C>,
+    callback: std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>,
+    options: v8.FunctionOptions,
+) -> v8.Local<v8.FunctionTemplate> needs { v8.Sys } {
+    wrap(s, v8.Sys.function_template_new(s.isolate, callback, raw_option(options.data), .None, options.length, behavior_code(options.constructor_behavior), 0, .None, 0))
+}
+
+/// The function for the context of this scope. The same context always gets the same function.
+pub fn FunctionTemplate.get_function(t: v8.Local<v8.FunctionTemplate>, s: v8.Scope<v8.InContext>) -> Option<v8.Local<v8.Function>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.function_template_get_function(t.raw, here(s)))
+}
+
+pub fn FunctionTemplate.set_class_name(t: v8.Local<v8.FunctionTemplate>, name: v8.Local<v8.String>) needs { v8.Sys } {
+    v8.Sys.function_template_set_class_name(t.raw, name.raw)
+}
+
+/// Makes the prototype of `parent` the prototype of this template's prototype, like `extends`.
+pub fn FunctionTemplate.inherit(t: v8.Local<v8.FunctionTemplate>, parent: v8.Local<v8.FunctionTemplate>) needs { v8.Sys } {
+    v8.Sys.function_template_inherit(t.raw, parent.raw)
+}
+
+/// Whether `value` was made by a function from this template.
+pub fn FunctionTemplate.has_instance<T: v8.IsValue>(t: v8.Local<v8.FunctionTemplate>, value: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.function_template_has_instance(t.raw, value.raw)
+}
+
+/// The template of the `prototype` property.
+pub fn FunctionTemplate.prototype_template<C>(t: v8.Local<v8.FunctionTemplate>, s: v8.Scope<C>) -> v8.Local<v8.ObjectTemplate> needs { v8.Sys } {
+    wrap(s, v8.Sys.function_template_prototype_template(t.raw))
+}
+
+/// The template of objects that the function makes with `new`.
+pub fn FunctionTemplate.instance_template<C>(t: v8.Local<v8.FunctionTemplate>, s: v8.Scope<C>) -> v8.Local<v8.ObjectTemplate> needs { v8.Sys } {
+    wrap(s, v8.Sys.function_template_instance_template(t.raw))
+}
+
+pub fn ObjectTemplate.new<C>(s: v8.Scope<C>) -> v8.Local<v8.ObjectTemplate> needs { v8.Sys } {
+    wrap(s, v8.Sys.object_template_new(s.isolate, .None))
+}
+
+/// Makes a template for objects whose constructor is `template`.
+pub fn ObjectTemplate.new_from_template<C>(s: v8.Scope<C>, template: v8.Local<v8.FunctionTemplate>) -> v8.Local<v8.ObjectTemplate> needs { v8.Sys } {
+    wrap(s, v8.Sys.object_template_new(s.isolate, .Some(template.raw)))
+}
+
+pub fn ObjectTemplate.new_instance(t: v8.Local<v8.ObjectTemplate>, s: v8.Scope<v8.InContext>) -> Option<v8.Local<v8.Object>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.object_template_new_instance(t.raw, here(s)))
+}
+
+pub fn ObjectTemplate.internal_field_count(t: v8.Local<v8.ObjectTemplate>) -> u64 needs { v8.Sys } {
+    v8.Sys.object_template_internal_field_count(t.raw).to_u64()
+}
+
+/// Gives new instances fields that JavaScript cannot see.
+pub fn ObjectTemplate.set_internal_field_count(t: v8.Local<v8.ObjectTemplate>, count: u64) needs { v8.Sys } {
+    v8.Sys.object_template_set_internal_field_count(t.raw, count.to_i32())
+}
+
+/// Makes the prototype of new instances impossible to change.
+pub fn ObjectTemplate.set_immutable_proto(t: v8.Local<v8.ObjectTemplate>) needs { v8.Sys } {
+    v8.Sys.object_template_set_immutable_proto(t.raw)
+}
+
+/// Adds a property to new instances. V8 aborts if `value` is neither a primitive nor a template.
+pub fn Local.set_property<T: v8.IsTemplate, K: v8.IsName, D: v8.IsData>(
+    t: v8.Local<T>,
+    key: v8.Local<K>,
+    value: v8.Local<D>,
+    attributes: v8.PropertyAttribute,
+) needs { v8.Sys } {
+    v8.Sys.template_set(t.raw, key.raw, value.raw, attributes.code())
+}
+
+priv fn behavior_code(behavior: v8.ConstructorBehavior) -> i32 {
+    match behavior {
+        .Throw => 0
+        .Allow => 1
+    }
+}

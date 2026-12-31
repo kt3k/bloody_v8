@@ -1,0 +1,18 @@
+/// V8 bindings for Blood, on top of the C ABI in rusty_v8's prebuilt archive.
+///
+/// Run `tools/fetch-v8.sh` first: it puts both static libraries into `lib/`.
+Package {
+    name: "v8"
+    caps: []
+    test_caps: []
+    ffi: Ffi {
+        symbols: ["v8__*", "bv8_*"]
+        common: Link {
+            c_sources: ["src/shim.c", "src/stubs.c"]
+            c_flags: ["-std=c11", "-O2", "-Wall", "-Wextra"]
+            lib_dirs: ["lib"]
+            libs: ["rusty_v8", "bloody_v8_temporal"]
+        }
+        linux: Link { libs: ["dl", "m"], ld_flags: ["-pthread"] }
+    }
+}

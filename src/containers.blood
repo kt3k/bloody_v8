@@ -1,0 +1,300 @@
+/// Arrays, maps, sets, dates, regular expressions, promises, proxies and array buffers.
+namespace v8
+
+/// Makes an array with `length` holes. A negative length counts as 0.
+pub fn Array.new(s: v8.Scope<v8.InContext>, length: i32) -> v8.Local<v8.Array> needs { v8.Sys } {
+    wrap(s, v8.Sys.array_new(s.isolate, length))
+}
+
+pub fn Array.new_with_elements(s: v8.Scope<v8.InContext>, elements: [v8.Local<v8.Value>]) -> v8.Local<v8.Array> needs { v8.Sys } {
+    let elements = raws(elements)
+    wrap(s, v8.Sys.array_new_with_elements(s.isolate, elements))
+}
+
+pub fn Array.length(a: v8.Local<v8.Array>) -> u32 needs { v8.Sys } {
+    v8.Sys.array_length(a.raw)
+}
+
+pub fn Map.new(s: v8.Scope<v8.InContext>) -> v8.Local<v8.Map> needs { v8.Sys } {
+    wrap(s, v8.Sys.map_new(s.isolate))
+}
+
+pub fn Map.size(m: v8.Local<v8.Map>) -> u64 needs { v8.Sys } {
+    v8.Sys.map_size(m.raw)
+}
+
+pub fn Map.clear(m: v8.Local<v8.Map>) needs { v8.Sys } {
+    v8.Sys.map_clear(m.raw)
+}
+
+/// The value for `key`, or `undefined`.
+pub fn Map.get<K: v8.IsValue>(m: v8.Local<v8.Map>, s: v8.Scope<v8.InContext>, key: v8.Local<K>) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.map_get(m.raw, here(s), key.raw))
+}
+
+/// Returns the map itself.
+pub fn Map.set<K: v8.IsValue, V: v8.IsValue>(m: v8.Local<v8.Map>, s: v8.Scope<v8.InContext>, key: v8.Local<K>, value: v8.Local<V>) -> Option<v8.Local<v8.Map>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.map_set(m.raw, here(s), key.raw, value.raw))
+}
+
+pub fn Map.has<K: v8.IsValue>(m: v8.Local<v8.Map>, s: v8.Scope<v8.InContext>, key: v8.Local<K>) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.map_has(m.raw, here(s), key.raw))
+}
+
+/// Whether there was such a key.
+pub fn Map.delete<K: v8.IsValue>(m: v8.Local<v8.Map>, s: v8.Scope<v8.InContext>, key: v8.Local<K>) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.map_delete(m.raw, here(s), key.raw))
+}
+
+/// An array of alternating keys and values.
+pub fn Map.as_array(m: v8.Local<v8.Map>, s: v8.Scope<v8.InContext>) -> v8.Local<v8.Array> needs { v8.Sys } {
+    wrap(s, v8.Sys.map_as_array(m.raw))
+}
+
+pub fn Set.new(s: v8.Scope<v8.InContext>) -> v8.Local<v8.Set> needs { v8.Sys } {
+    wrap(s, v8.Sys.set_new(s.isolate))
+}
+
+pub fn Set.size(l: v8.Local<v8.Set>) -> u64 needs { v8.Sys } {
+    v8.Sys.set_size(l.raw)
+}
+
+pub fn Set.clear(l: v8.Local<v8.Set>) needs { v8.Sys } {
+    v8.Sys.set_clear(l.raw)
+}
+
+/// Returns the set itself.
+pub fn Set.add<K: v8.IsValue>(l: v8.Local<v8.Set>, s: v8.Scope<v8.InContext>, key: v8.Local<K>) -> Option<v8.Local<v8.Set>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.set_add(l.raw, here(s), key.raw))
+}
+
+pub fn Set.has<K: v8.IsValue>(l: v8.Local<v8.Set>, s: v8.Scope<v8.InContext>, key: v8.Local<K>) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.set_has(l.raw, here(s), key.raw))
+}
+
+/// Whether there was such a key.
+pub fn Set.delete<K: v8.IsValue>(l: v8.Local<v8.Set>, s: v8.Scope<v8.InContext>, key: v8.Local<K>) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.set_delete(l.raw, here(s), key.raw))
+}
+
+pub fn Set.as_array(l: v8.Local<v8.Set>, s: v8.Scope<v8.InContext>) -> v8.Local<v8.Array> needs { v8.Sys } {
+    wrap(s, v8.Sys.set_as_array(l.raw))
+}
+
+/// Makes a date from milliseconds since 1970 in UTC. V8 drops fractions.
+pub fn Date.new(s: v8.Scope<v8.InContext>, time: f64) -> Option<v8.Local<v8.Date>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.date_new(here(s), time))
+}
+
+/// Parses as `new Date(text)`. The value is NaN if the text is not a date.
+pub fn Date.parse(s: v8.Scope<v8.InContext>, text: v8.Local<v8.String>) -> Option<v8.Local<v8.Date>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.date_parse(here(s), text.raw))
+}
+
+pub fn Date.value_of(d: v8.Local<v8.Date>) -> f64 needs { v8.Sys } {
+    v8.Sys.date_value_of(d.raw)
+}
+
+/// Such as `2010-12-03T19:35:00.000Z`, or `Invalid Date`.
+pub fn Date.to_iso_string<C>(d: v8.Local<v8.Date>, s: v8.Scope<C>) -> v8.Local<v8.String> needs { v8.Sys } {
+    wrap(s, v8.Sys.date_to_iso_string(d.raw))
+}
+
+pub fn Date.to_utc_string<C>(d: v8.Local<v8.Date>, s: v8.Scope<C>) -> v8.Local<v8.String> needs { v8.Sys } {
+    wrap(s, v8.Sys.date_to_utc_string(d.raw))
+}
+
+/// Flags of a regular expression.
+@derive(Copy, Eq, Show)
+pub struct RegExpCreationFlags {
+    global: bool = false
+    ignore_case: bool = false
+    multiline: bool = false
+    sticky: bool = false
+    unicode: bool = false
+    dot_all: bool = false
+}
+
+pub fn RegExp.new(s: v8.Scope<v8.InContext>, pattern: v8.Local<v8.String>, flags: v8.RegExpCreationFlags) -> Option<v8.Local<v8.RegExp>> needs { v8.Sys } {
+    let code = (if flags.global { 1 } else { 0 }) + (if flags.ignore_case { 2 } else { 0 }) + (if flags.multiline { 4 } else { 0 }) + (if flags.sticky { 8 } else { 0 }) + (if flags.unicode { 16 } else { 0 }) + (if flags.dot_all { 32 } else { 0 })
+    wrap_option(s, v8.Sys.reg_exp_new(here(s), pattern.raw, code))
+}
+
+/// `RegExp.prototype.exec` in JavaScript: an array, or `null` if there is no match.
+pub fn RegExp.exec(r: v8.Local<v8.RegExp>, s: v8.Scope<v8.InContext>, subject: v8.Local<v8.String>) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.reg_exp_exec(r.raw, here(s), subject.raw))
+}
+
+pub fn RegExp.get_source<C>(r: v8.Local<v8.RegExp>, s: v8.Scope<C>) -> v8.Local<v8.String> needs { v8.Sys } {
+    wrap(s, v8.Sys.reg_exp_get_source(r.raw))
+}
+
+@derive(Copy, Eq, Show)
+pub enum PromiseState { Pending, Fulfilled, Rejected }
+
+/// Makes a pending promise together with the means to settle it.
+pub fn PromiseResolver.new(s: v8.Scope<v8.InContext>) -> Option<v8.Local<v8.PromiseResolver>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.promise_resolver_new(here(s)))
+}
+
+pub fn PromiseResolver.get_promise<C>(r: v8.Local<v8.PromiseResolver>, s: v8.Scope<C>) -> v8.Local<v8.Promise> needs { v8.Sys } {
+    wrap(s, v8.Sys.promise_resolver_get_promise(r.raw))
+}
+
+/// Fulfills the promise. This does nothing if it is settled already.
+pub fn PromiseResolver.resolve<V: v8.IsValue>(r: v8.Local<v8.PromiseResolver>, s: v8.Scope<v8.InContext>, value: v8.Local<V>) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.promise_resolver_resolve(r.raw, here(s), value.raw))
+}
+
+/// Rejects the promise. This does nothing if it is settled already.
+pub fn PromiseResolver.reject<V: v8.IsValue>(r: v8.Local<v8.PromiseResolver>, s: v8.Scope<v8.InContext>, value: v8.Local<V>) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.promise_resolver_reject(r.raw, here(s), value.raw))
+}
+
+pub fn Promise.state(p: v8.Local<v8.Promise>) -> v8.PromiseState needs { v8.Sys } {
+    match v8.Sys.promise_state(p.raw) {
+        0 => .Pending
+        1 => .Fulfilled
+        _ => .Rejected
+    }
+}
+
+pub fn Promise.has_handler(p: v8.Local<v8.Promise>) -> bool needs { v8.Sys } {
+    v8.Sys.promise_has_handler(p.raw)
+}
+
+/// Prevents a report of an unhandled rejection.
+pub fn Promise.mark_as_handled(p: v8.Local<v8.Promise>) needs { v8.Sys } {
+    v8.Sys.promise_mark_as_handled(p.raw)
+}
+
+/// The value or the reason. Traps if the promise is pending.
+pub fn Promise.result<C>(p: v8.Local<v8.Promise>, s: v8.Scope<C>) -> v8.Local<v8.Value> needs { v8.Sys } {
+    assert v8.Promise.state(p) != .Pending
+    wrap(s, v8.Sys.promise_result(p.raw))
+}
+
+/// `promise.catch(handler)` in JavaScript.
+pub fn Promise.catch_(p: v8.Local<v8.Promise>, s: v8.Scope<v8.InContext>, handler: v8.Local<v8.Function>) -> Option<v8.Local<v8.Promise>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.promise_catch(p.raw, here(s), handler.raw))
+}
+
+/// `promise.then(handler)` in JavaScript.
+pub fn Promise.then(p: v8.Local<v8.Promise>, s: v8.Scope<v8.InContext>, handler: v8.Local<v8.Function>) -> Option<v8.Local<v8.Promise>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.promise_then(p.raw, here(s), handler.raw))
+}
+
+/// `promise.then(on_fulfilled, on_rejected)` in JavaScript.
+pub fn Promise.then2(p: v8.Local<v8.Promise>, s: v8.Scope<v8.InContext>, on_fulfilled: v8.Local<v8.Function>, on_rejected: v8.Local<v8.Function>) -> Option<v8.Local<v8.Promise>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.promise_then2(p.raw, here(s), on_fulfilled.raw, on_rejected.raw))
+}
+
+pub fn Proxy.new<T: v8.IsObject, H: v8.IsObject>(s: v8.Scope<v8.InContext>, target: v8.Local<T>, handler: v8.Local<H>) -> Option<v8.Local<v8.Proxy>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.proxy_new(here(s), target.raw, handler.raw))
+}
+
+/// The target, or `null` if the proxy is revoked.
+pub fn Proxy.get_target<C>(p: v8.Local<v8.Proxy>, s: v8.Scope<C>) -> v8.Local<v8.Value> needs { v8.Sys } {
+    wrap(s, v8.Sys.proxy_get_target(p.raw))
+}
+
+/// The handler, or `null` if the proxy is revoked.
+pub fn Proxy.get_handler<C>(p: v8.Local<v8.Proxy>, s: v8.Scope<C>) -> v8.Local<v8.Value> needs { v8.Sys } {
+    wrap(s, v8.Sys.proxy_get_handler(p.raw))
+}
+
+pub fn Proxy.is_revoked(p: v8.Local<v8.Proxy>) -> bool needs { v8.Sys } {
+    v8.Sys.proxy_is_revoked(p.raw)
+}
+
+pub fn Proxy.revoke(p: v8.Local<v8.Proxy>) needs { v8.Sys } {
+    v8.Sys.proxy_revoke(p.raw)
+}
+
+pub fn FixedArray.length(a: v8.Local<v8.FixedArray>) -> u64 needs { v8.Sys } {
+    v8.Sys.fixed_array_length(a.raw).to_u64()
+}
+
+/// The data at `index`, or `.None` past the end.
+pub fn FixedArray.get<C>(a: v8.Local<v8.FixedArray>, s: v8.Scope<C>, index: u64) -> Option<v8.Local<v8.Data>> needs { v8.Sys } {
+    if index >= v8.FixedArray.length(a) { return .None }
+    .Some(wrap(s, v8.Sys.fixed_array_get(a.raw, index.to_i32())))
+}
+
+pub fn PrimitiveArray.new<C>(s: v8.Scope<C>, length: u64) -> v8.Local<v8.PrimitiveArray> needs { v8.Sys } {
+    wrap(s, v8.Sys.primitive_array_new(s.isolate, length.to_i32()))
+}
+
+pub fn PrimitiveArray.length(a: v8.Local<v8.PrimitiveArray>) -> u64 needs { v8.Sys } {
+    v8.Sys.primitive_array_length(a.raw).to_u64()
+}
+
+/// Traps if `index` is past the end.
+pub fn PrimitiveArray.set<C, P: v8.IsPrimitive>(a: v8.Local<v8.PrimitiveArray>, s: v8.Scope<C>, index: u64, item: v8.Local<P>) needs { v8.Sys } {
+    assert index < v8.PrimitiveArray.length(a)
+    v8.Sys.primitive_array_set(a.raw, s.isolate, index.to_i32(), item.raw)
+}
+
+/// Traps if `index` is past the end.
+pub fn PrimitiveArray.get<C>(a: v8.Local<v8.PrimitiveArray>, s: v8.Scope<C>, index: u64) -> v8.Local<v8.Primitive> needs { v8.Sys } {
+    assert index < v8.PrimitiveArray.length(a)
+    wrap(s, v8.Sys.primitive_array_get(a.raw, s.isolate, index.to_i32()))
+}
+
+/// Makes a buffer of zeros. V8 ends the process if there is not enough memory.
+pub fn ArrayBuffer.new(s: v8.Scope<v8.InContext>, byte_length: u64) -> v8.Local<v8.ArrayBuffer> needs { v8.Sys } {
+    wrap(s, v8.Sys.array_buffer_new_with_byte_length(s.isolate, byte_length))
+}
+
+pub fn ArrayBuffer.byte_length(b: v8.Local<v8.ArrayBuffer>) -> u64 needs { v8.Sys } {
+    v8.Sys.array_buffer_byte_length(b.raw)
+}
+
+/// Copies bytes out of the buffer, starting at `offset`. Returns how many there were.
+pub fn ArrayBuffer.read(b: v8.Local<v8.ArrayBuffer>, offset: u64, mut out: [u8]) -> u64 needs { v8.Sys } {
+    v8.Sys.bv8_array_buffer_read(b.raw, offset, mut out)
+}
+
+/// Copies `bytes` into the buffer, starting at `offset`. Returns how many fit.
+pub fn ArrayBuffer.write(b: v8.Local<v8.ArrayBuffer>, offset: u64, bytes: [u8]) -> u64 needs { v8.Sys } {
+    v8.Sys.bv8_array_buffer_write(b.raw, offset, bytes)
+}
+
+/// Frees the memory of the buffer; its length becomes 0. Traps if it is not detachable.
+pub fn ArrayBuffer.detach(b: v8.Local<v8.ArrayBuffer>) -> Option<bool> needs { v8.Sys } {
+    assert v8.ArrayBuffer.is_detachable(b)
+    maybe_bool(v8.Sys.array_buffer_detach(b.raw, .None))
+}
+
+pub fn ArrayBuffer.is_detachable(b: v8.Local<v8.ArrayBuffer>) -> bool needs { v8.Sys } {
+    v8.Sys.array_buffer_is_detachable(b.raw)
+}
+
+pub fn ArrayBuffer.was_detached(b: v8.Local<v8.ArrayBuffer>) -> bool needs { v8.Sys } {
+    v8.Sys.array_buffer_was_detached(b.raw)
+}
+
+pub fn ArrayBufferView.buffer<C>(v: v8.Local<v8.ArrayBufferView>, s: v8.Scope<C>) -> Option<v8.Local<v8.ArrayBuffer>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.array_buffer_view_buffer(v.raw))
+}
+
+pub fn ArrayBufferView.byte_length(v: v8.Local<v8.ArrayBufferView>) -> u64 needs { v8.Sys } {
+    v8.Sys.array_buffer_view_byte_length(v.raw)
+}
+
+pub fn ArrayBufferView.byte_offset(v: v8.Local<v8.ArrayBufferView>) -> u64 needs { v8.Sys } {
+    v8.Sys.array_buffer_view_byte_offset(v.raw)
+}
+
+/// Copies the bytes of the view to `out`. Returns how many it copied.
+pub fn ArrayBufferView.copy_contents(v: v8.Local<v8.ArrayBufferView>, mut out: [u8]) -> u64 needs { v8.Sys } {
+    let length = out.len().to_i32()
+    v8.Sys.array_buffer_view_copy_contents(v.raw, mut out, length)
+}
+
+/// Makes a view of `length` bytes, or returns `.None` if the buffer is too short.
+pub fn Uint8Array.new(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.ArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Uint8Array>> needs { v8.Sys } {
+    let size = v8.ArrayBuffer.byte_length(buffer)
+    if byte_offset > size || length > size - byte_offset { return .None }
+    .Some(wrap(s, v8.Sys.uint8_array_new(buffer.raw, byte_offset, length)))
+}

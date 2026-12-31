@@ -1,0 +1,229 @@
+/// Strings, symbols, numbers, booleans and private names.
+namespace v8
+
+const REPLACE_INVALID_UTF8: i32 = 2
+
+/// The longest string that V8 accepts, in bytes and in UTF-16 code units.
+pub const MAX_STRING_LENGTH: u64 = 536870888
+
+/// Makes a string. Traps if `text` is longer than `v8.MAX_STRING_LENGTH`.
+pub fn String.new<C>(s: v8.Scope<C>, text: str) -> v8.Local<v8.String> needs { v8.Sys } {
+    let made = v8.String.try_new(s, text)
+    assert made is .Some(_)
+    let .Some(made) = made else { return v8.String.empty(s) }
+    made
+}
+
+/// Makes a string, or returns `.None` if `text` is too long for V8.
+pub fn String.try_new<C>(s: v8.Scope<C>, text: str) -> Option<v8.Local<v8.String>> needs { v8.Sys } {
+    if text.len() == 0 { return .Some(v8.String.empty(s)) }
+    wrap_option(s, v8.Sys.bv8_string_new(s.isolate, text))
+}
+
+pub fn String.empty<C>(s: v8.Scope<C>) -> v8.Local<v8.String> needs { v8.Sys } {
+    wrap(s, v8.Sys.string_empty(s.isolate))
+}
+
+/// Joins two strings, or returns `.None` if the result is too long.
+pub fn String.concat<C>(s: v8.Scope<C>, left: v8.Local<v8.String>, right: v8.Local<v8.String>) -> Option<v8.Local<v8.String>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.string_concat(s.isolate, left.raw, right.raw))
+}
+
+/// The length in UTF-16 code units, as in JavaScript.
+pub fn String.length(l: v8.Local<v8.String>) -> u64 needs { v8.Sys } {
+    v8.Sys.string_length(l.raw).to_u64()
+}
+
+/// The length in bytes when encoded as UTF-8.
+pub fn String.utf8_length<C>(l: v8.Local<v8.String>, s: v8.Scope<C>) -> u64 needs { v8.Sys } {
+    v8.Sys.string_utf8_length(l.raw, s.isolate).to_u64()
+}
+
+/// The text of the string. Lone surrogates become U+FFFD.
+pub fn String.to_str_lossy<C>(l: v8.Local<v8.String>, s: v8.Scope<C>) -> str needs { v8.Sys } {
+    // U+FFFD and an encoded lone surrogate both take three bytes, so this length is exact.
+    let bytes = Vec.zeroed_u8(v8.String.utf8_length(l, s))
+    let n = v8.Sys.string_write_utf8_v2(l.raw, s.isolate, mut bytes, REPLACE_INVALID_UTF8, .None)
+    bytes.truncate(n)
+    bytes.into_str_lossy()
+}
+
+/// Whether both strings have the same contents.
+pub fn String.string_equals(a: v8.Local<v8.String>, b: v8.Local<v8.String>) -> bool needs { v8.Sys } {
+    v8.Sys.string_string_equals(a.raw, b.raw)
+}
+
+pub fn String.is_external(l: v8.Local<v8.String>) -> bool needs { v8.Sys } {
+    v8.Sys.string_is_external(l.raw)
+}
+
+/// Whether V8 stores the string with one byte per code unit.
+pub fn String.is_onebyte(l: v8.Local<v8.String>) -> bool needs { v8.Sys } {
+    v8.Sys.string_is_one_byte(l.raw)
+}
+
+/// Whether every code unit fits in one byte. This may scan the string.
+pub fn String.contains_only_onebyte(l: v8.Local<v8.String>) -> bool needs { v8.Sys } {
+    v8.Sys.string_contains_only_one_byte(l.raw)
+}
+
+pub fn String.internalize_string<C>(l: v8.Local<v8.String>, s: v8.Scope<C>) -> v8.Local<v8.String> needs { v8.Sys } {
+    wrap(s, v8.Sys.string_internalize_string(l.raw, s.isolate))
+}
+
+pub fn Symbol.new<C>(s: v8.Scope<C>, description: Option<v8.Local<v8.String>>) -> v8.Local<v8.Symbol> needs { v8.Sys } {
+    wrap(s, v8.Sys.symbol_new(s.isolate, raw_option(description)))
+}
+
+/// `Symbol.for(description)` in JavaScript.
+pub fn Symbol.for_key<C>(s: v8.Scope<C>, description: v8.Local<v8.String>) -> v8.Local<v8.Symbol> needs { v8.Sys } {
+    wrap(s, v8.Sys.symbol_for(s.isolate, description.raw))
+}
+
+/// Like `for_key`, in a registry that JavaScript cannot reach.
+pub fn Symbol.for_api<C>(s: v8.Scope<C>, description: v8.Local<v8.String>) -> v8.Local<v8.Symbol> needs { v8.Sys } {
+    wrap(s, v8.Sys.symbol_for_api(s.isolate, description.raw))
+}
+
+/// The description, or `undefined`.
+pub fn Symbol.description<C>(l: v8.Local<v8.Symbol>, s: v8.Scope<C>) -> v8.Local<v8.Value> needs { v8.Sys } {
+    wrap(s, v8.Sys.symbol_description(l.raw, s.isolate))
+}
+
+pub fn Symbol.get_async_iterator<C>(s: v8.Scope<C>) -> v8.Local<v8.Symbol> needs { v8.Sys } {
+    wrap(s, v8.Sys.symbol_get_async_iterator(s.isolate))
+}
+
+pub fn Symbol.get_has_instance<C>(s: v8.Scope<C>) -> v8.Local<v8.Symbol> needs { v8.Sys } {
+    wrap(s, v8.Sys.symbol_get_has_instance(s.isolate))
+}
+
+pub fn Symbol.get_is_concat_spreadable<C>(s: v8.Scope<C>) -> v8.Local<v8.Symbol> needs { v8.Sys } {
+    wrap(s, v8.Sys.symbol_get_is_concat_spreadable(s.isolate))
+}
+
+pub fn Symbol.get_iterator<C>(s: v8.Scope<C>) -> v8.Local<v8.Symbol> needs { v8.Sys } {
+    wrap(s, v8.Sys.symbol_get_iterator(s.isolate))
+}
+
+pub fn Symbol.get_match<C>(s: v8.Scope<C>) -> v8.Local<v8.Symbol> needs { v8.Sys } {
+    wrap(s, v8.Sys.symbol_get_match(s.isolate))
+}
+
+pub fn Symbol.get_replace<C>(s: v8.Scope<C>) -> v8.Local<v8.Symbol> needs { v8.Sys } {
+    wrap(s, v8.Sys.symbol_get_replace(s.isolate))
+}
+
+pub fn Symbol.get_search<C>(s: v8.Scope<C>) -> v8.Local<v8.Symbol> needs { v8.Sys } {
+    wrap(s, v8.Sys.symbol_get_search(s.isolate))
+}
+
+pub fn Symbol.get_split<C>(s: v8.Scope<C>) -> v8.Local<v8.Symbol> needs { v8.Sys } {
+    wrap(s, v8.Sys.symbol_get_split(s.isolate))
+}
+
+pub fn Symbol.get_to_primitive<C>(s: v8.Scope<C>) -> v8.Local<v8.Symbol> needs { v8.Sys } {
+    wrap(s, v8.Sys.symbol_get_to_primitive(s.isolate))
+}
+
+pub fn Symbol.get_to_string_tag<C>(s: v8.Scope<C>) -> v8.Local<v8.Symbol> needs { v8.Sys } {
+    wrap(s, v8.Sys.symbol_get_to_string_tag(s.isolate))
+}
+
+pub fn Symbol.get_unscopables<C>(s: v8.Scope<C>) -> v8.Local<v8.Symbol> needs { v8.Sys } {
+    wrap(s, v8.Sys.symbol_get_unscopables(s.isolate))
+}
+
+pub fn Symbol.get_dispose<C>(s: v8.Scope<C>) -> v8.Local<v8.Symbol> needs { v8.Sys } {
+    wrap(s, v8.Sys.symbol_get_dispose(s.isolate))
+}
+
+pub fn Symbol.get_async_dispose<C>(s: v8.Scope<C>) -> v8.Local<v8.Symbol> needs { v8.Sys } {
+    wrap(s, v8.Sys.symbol_get_async_dispose(s.isolate))
+}
+
+pub fn Private.new<C>(s: v8.Scope<C>, name: Option<v8.Local<v8.String>>) -> v8.Local<v8.Private> needs { v8.Sys } {
+    wrap(s, v8.Sys.private_new(s.isolate, raw_option(name)))
+}
+
+/// Finds or makes the private name in a registry that JavaScript cannot reach.
+pub fn Private.for_api<C>(s: v8.Scope<C>, name: Option<v8.Local<v8.String>>) -> v8.Local<v8.Private> needs { v8.Sys } {
+    wrap(s, v8.Sys.private_for_api(s.isolate, raw_option(name)))
+}
+
+/// The name, or `undefined`.
+pub fn Private.name<C>(l: v8.Local<v8.Private>, s: v8.Scope<C>) -> v8.Local<v8.Value> needs { v8.Sys } {
+    wrap(s, v8.Sys.private_name(l.raw))
+}
+
+pub fn Boolean.new<C>(s: v8.Scope<C>, value: bool) -> v8.Local<v8.Boolean> needs { v8.Sys } {
+    wrap(s, v8.Sys.boolean_new(s.isolate, value))
+}
+
+pub fn Boolean.value(l: v8.Local<v8.Boolean>) -> bool needs { v8.Sys } {
+    v8.Sys.boolean_value(l.raw)
+}
+
+pub fn Number.new<C>(s: v8.Scope<C>, value: f64) -> v8.Local<v8.Number> needs { v8.Sys } {
+    wrap(s, v8.Sys.number_new(s.isolate, value))
+}
+
+pub fn Number.value(l: v8.Local<v8.Number>) -> f64 needs { v8.Sys } {
+    v8.Sys.number_value(l.raw)
+}
+
+pub fn Integer.new<C>(s: v8.Scope<C>, value: i32) -> v8.Local<v8.Integer> needs { v8.Sys } {
+    wrap(s, v8.Sys.integer_new(s.isolate, value))
+}
+
+pub fn Integer.new_from_unsigned<C>(s: v8.Scope<C>, value: u32) -> v8.Local<v8.Integer> needs { v8.Sys } {
+    wrap(s, v8.Sys.integer_new_from_unsigned(s.isolate, value))
+}
+
+pub fn Integer.value(l: v8.Local<v8.Integer>) -> i64 needs { v8.Sys } {
+    v8.Sys.integer_value(l.raw)
+}
+
+pub fn BigInt.new_from_u64<C>(s: v8.Scope<C>, value: u64) -> v8.Local<v8.BigInt> needs { v8.Sys } {
+    wrap(s, v8.Sys.big_int_new_from_unsigned(s.isolate, value))
+}
+
+pub fn BigInt.new_from_i64<C>(s: v8.Scope<C>, value: i64) -> v8.Local<v8.BigInt> needs { v8.Sys } {
+    wrap(s, v8.Sys.big_int_new(s.isolate, value))
+}
+
+/// Makes a BigInt from its sign and its magnitude, least significant word first.
+///
+/// Returns `.None` if there are too many words; JavaScript then has a `RangeError` to handle.
+pub fn BigInt.new_from_words(s: v8.Scope<v8.InContext>, negative: bool, words: [u64]) -> Option<v8.Local<v8.BigInt>> needs { v8.Sys } {
+    let sign = if negative { 1 } else { 0 }
+    wrap_option(s, v8.Sys.big_int_new_from_words(here(s), sign, words.len().to_i32(), words))
+}
+
+/// The low 64 bits, and whether they hold the whole value.
+pub fn BigInt.u64_value(l: v8.Local<v8.BigInt>) -> (u64, bool) needs { v8.Sys } {
+    let lossless = false
+    let value = v8.Sys.big_int_uint64_value(l.raw, mut lossless)
+    (value, lossless)
+}
+
+/// The low 64 bits, and whether they hold the whole value.
+pub fn BigInt.i64_value(l: v8.Local<v8.BigInt>) -> (i64, bool) needs { v8.Sys } {
+    let lossless = false
+    let value = v8.Sys.big_int_int64_value(l.raw, mut lossless)
+    (value, lossless)
+}
+
+/// How many 64-bit words the magnitude takes.
+pub fn BigInt.word_count(l: v8.Local<v8.BigInt>) -> u64 needs { v8.Sys } {
+    v8.Sys.big_int_word_count(l.raw).to_u64()
+}
+
+/// Whether the value is negative, and its magnitude, least significant word first.
+pub fn BigInt.to_words(l: v8.Local<v8.BigInt>) -> (bool, Vec<u64>) needs { v8.Sys } {
+    let words: Vec<u64> = [0 for _ in 0..v8.BigInt.word_count(l)]
+    let sign: i32 = 0
+    let count = words.len().to_i32()
+    v8.Sys.big_int_to_words_array(l.raw, mut sign, mut count, mut words)
+    (sign != 0, words)
+}

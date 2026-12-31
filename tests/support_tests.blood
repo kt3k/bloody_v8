@@ -1,0 +1,25 @@
+// Shared by the tests that are ported from rusty_v8's tests/test_api.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+/// Runs `code`. `.None` means that it threw an exception or did not compile.
+pub fn eval(s: v8.Scope<v8.InContext>, code: str) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
+    let source = v8.String.new(s, code)
+    let .Some(script) = v8.Script.compile(s, source) else { return .None }
+    v8.Script.run(script, s)
+}
+
+/// Runs `body` in a new isolate.
+pub fn with_isolate(body: (mut v8.Scope<v8.NoContext>) -> () fails E) needs { v8.Sys } fails E {
+    let isolate = v8.Isolate.new(.{})
+    defer v8.Isolate.dispose(move isolate)
+    isolate.scope(body)?
+}
+
+/// Runs `body` in a new isolate and a new context.
+pub fn with_context(body: (mut v8.Scope<v8.InContext>) -> () fails E) needs { v8.Sys } fails E {
+    with_isolate { s =>
+        let context = v8.Context.new(s)
+        s.enter(context, body)?
+    }?
+}

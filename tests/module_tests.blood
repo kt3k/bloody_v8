@@ -1,0 +1,144 @@
+// Ported from rusty_v8's tests/test_api.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+extern service ModuleCallbacks {
+    @c_symbol("bv8_test_resolve_boom")
+    fn resolve_boom() -> std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>
+
+    @c_symbol("bv8_test_resolve_specifier")
+    fn resolve_specifier() -> std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>
+
+    @c_symbol("bv8_test_synthetic_steps")
+    fn synthetic_steps() -> std.ffi.CFn<fn(v8.Raw, v8.Raw) -> Option<v8.Raw>>
+}
+
+@c_fn("bv8_test_resolve_boom")
+pub fn resolve_boom_impl(context: v8.Raw, specifier: v8.Raw, attributes: v8.Raw, referrer: v8.Raw) -> Option<v8.Raw> needs { v8.Sys } {
+    v8.resolve_module_scope(context, specifier, attributes, referrer) { s, _request, _out =>
+        s.throw_exception(v8.String.new(s, "boom"))
+    }
+}
+
+/// Compiles the specifier itself as the source of the module.
+@c_fn("bv8_test_resolve_specifier")
+pub fn resolve_specifier_impl(context: v8.Raw, specifier: v8.Raw, attributes: v8.Raw, referrer: v8.Raw) -> Option<v8.Raw> needs { v8.Sys } {
+    v8.resolve_module_scope(context, specifier, attributes, referrer) { s, request, out =>
+        if v8.compile_module(s, request.specifier, v8.String.new(s, "module.js")) is .Some(module) {
+            out.set(module)
+        }
+    }
+}
+
+@c_fn("bv8_test_synthetic_steps")
+pub fn synthetic_steps_impl(context: v8.Raw, module: v8.Raw) -> Option<v8.Raw> needs { v8.Sys } {
+    v8.synthetic_module_scope(context, module) { s, module, out =>
+        let exports: Vec<(str, f64)> = [("a", 1.0), ("b", 2.0)]
+        for (name, value) in exports {
+            assert v8.Module.set_synthetic_module_export(module, s, v8.String.new(s, name), v8.Number.new(s, value)) == .Some(true)
+        }
+        if v8.PromiseResolver.new(s) is .Some(resolver) {
+            let _ = v8.PromiseResolver.resolve(resolver, s, v8.undefined(s))
+            out.set(v8.PromiseResolver.get_promise(resolver, s).to_value())
+        }
+    }
+}
+
+test "module_instantiation_failures1" {
+    provide { v8.Sys, ModuleCallbacks } {
+        with_context { s =>
+            let source = v8.String.new(s, "import './foo.js';\nexport {} from './bar.js';")
+            let module = v8.compile_module(s, source, v8.String.new(s, "foo.js")).get()?
+            assert v8.Module.get_status(module) == .Uninstantiated
+            let requests = v8.Module.get_module_requests(module, s)
+            assert v8.FixedArray.length(requests) == 2
+            assert v8.Module.script_id(module) is .Some(_)
+
+            let mr1 = v8.ModuleRequest.try_from(v8.FixedArray.get(requests, s, 0).get()?).get()?
+            assert v8.String.to_str_lossy(v8.ModuleRequest.get_specifier(mr1, s), s) == "./foo.js"
+            assert v8.ModuleRequest.get_phase(mr1) == .Evaluation
+            let loc = v8.Module.source_offset_to_location(module, v8.ModuleRequest.get_source_offset(mr1))
+            assert loc.line_number == 0
+            assert loc.column_number == 7
+            assert v8.FixedArray.length(v8.ModuleRequest.get_import_attributes(mr1, s)) == 0
+
+            let mr2 = v8.ModuleRequest.try_from(v8.FixedArray.get(requests, s, 1).get()?).get()?
+            assert v8.String.to_str_lossy(v8.ModuleRequest.get_specifier(mr2, s), s) == "./bar.js"
+            assert v8.ModuleRequest.get_phase(mr2) == .Evaluation
+            let loc = v8.Module.source_offset_to_location(module, v8.ModuleRequest.get_source_offset(mr2))
+            assert loc.line_number == 1
+            assert loc.column_number == 15
+            assert v8.FixedArray.length(v8.ModuleRequest.get_import_attributes(mr2, s)) == 0
+            assert v8.FixedArray.get(requests, s, 2) is .None
+
+            // Instantiation should fail.
+            s.try_catch { s, tc =>
+                assert v8.Module.instantiate_module(module, s, ModuleCallbacks.resolve_boom()) is .None
+                assert tc.has_caught()
+                assert tc.exception(s).get()?.strict_equals(v8.String.new(s, "boom"))
+                assert v8.Module.get_status(module) == .Uninstantiated
+            }?
+        }?
+    }
+}
+
+test "module_evaluation" {
+    provide { v8.Sys, ModuleCallbacks } {
+        with_context { s =>
+            let source = v8.String.new(s, "import 'Object.expando = 5';\nimport 'Object.expando *= 2';")
+            let module = v8.compile_module(s, source, v8.String.new(s, "foo.js")).get()?
+            assert v8.Module.script_id(module) is .Some(_)
+            assert v8.Module.is_source_text_module(module)
+            assert !v8.Module.is_synthetic_module(module)
+            assert v8.Module.get_status(module) == .Uninstantiated
+            let _ = v8.Module.get_identity_hash(module) // Should not crash.
+
+            assert v8.Module.instantiate_module(module, s, ModuleCallbacks.resolve_specifier()) == .Some(true)
+            assert v8.Module.get_status(module) == .Instantiated
+            assert v8.Module.evaluate(module, s) is .Some(_)
+            assert v8.Module.get_status(module) == .Evaluated
+
+            let result = eval(s, "Object.expando").get()?
+            assert result.is_number()
+            assert result.strict_equals(v8.Number.new(s, 10.0))
+        }?
+    }
+}
+
+test "synthetic_module" {
+    provide { v8.Sys, ModuleCallbacks } {
+        with_context { s =>
+            let names = [v8.String.new(s, "a"), v8.String.new(s, "b")]
+            let module = v8.Module.create_synthetic_module(s, v8.String.new(s, "synthetic module"), names, ModuleCallbacks.synthetic_steps())
+            assert !v8.Module.is_source_text_module(module)
+            assert v8.Module.is_synthetic_module(module)
+            assert v8.Module.script_id(module) is .None
+            assert v8.Module.get_status(module) == .Uninstantiated
+
+            assert v8.Module.instantiate_module(module, s, ModuleCallbacks.resolve_boom()) == .Some(true)
+            assert v8.Module.get_status(module) == .Instantiated
+            assert !v8.Module.is_graph_async(module)
+            assert v8.Module.evaluate(module, s) is .Some(_)
+            assert v8.Module.get_status(module) == .Evaluated
+
+            let ns = v8.Module.get_module_namespace(module, s)
+            assert ns.get(s, v8.String.new(s, "a")).get()?.strict_equals(v8.Number.new(s, 1.0))
+            assert ns.get(s, v8.String.new(s, "b")).get()?.strict_equals(v8.Number.new(s, 2.0))
+        }?
+    }
+}
+
+test "module exception" {
+    provide { v8.Sys, ModuleCallbacks } {
+        with_context { s =>
+            let module = v8.compile_module(s, v8.String.new(s, "throw new Error('no')"), v8.String.new(s, "a.js")).get()?
+            assert v8.Module.get_exception(module, s) is .None
+            assert v8.Module.instantiate_module(module, s, ModuleCallbacks.resolve_boom()) == .Some(true)
+            let promise = v8.Promise.try_from(v8.Module.evaluate(module, s).get()?).get()?
+            assert v8.Promise.state(promise) == .Rejected
+            v8.Promise.mark_as_handled(promise)
+            assert v8.Module.get_status(module) == .Errored
+            assert v8.Module.get_exception(module, s).get()?.to_str_lossy(s) == "Error: no"
+        }?
+    }
+}

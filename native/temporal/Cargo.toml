@@ -1,0 +1,19 @@
+# Builds the Temporal C API that V8 calls. In rusty_v8 this crate is linked by Cargo, so the
+# prebuilt archive does not contain it. Keep the version equal to the one in rusty_v8's Cargo.lock.
+[package]
+name = "bloody_v8_temporal"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+temporal_capi = { version = "=0.2.3", features = ["zoneinfo64"] }
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+strip = "debuginfo"

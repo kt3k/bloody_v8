@@ -1,0 +1,599 @@
+// Ported from rusty_v8's tests/test_api.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+/// The addresses of the callbacks below.
+pub extern service Callbacks {
+    @c_symbol("bv8_test_fortytwo")
+    fn fortytwo() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_fn_callback")
+    fn fn_callback() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_fn_callback2")
+    fn fn_callback2() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_fn_callback_new")
+    fn fn_callback_new() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_data_is_true")
+    fn data_is_true() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_set_bool")
+    fn set_bool() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_set_uint32")
+    fn set_uint32() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_set_null")
+    fn set_null() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_set_undefined")
+    fn set_undefined() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_set_double")
+    fn set_double() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_set_empty_string")
+    fn set_empty_string() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_constructor_callback")
+    fn constructor_callback() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_boom")
+    fn boom() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_count_call")
+    fn count_call() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_call_repr")
+    fn call_repr() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_call_depth")
+    fn call_depth() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_terminate")
+    fn terminate() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_describe_error")
+    fn describe_error() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+}
+
+@c_fn("bv8_test_fortytwo")
+pub fn fortytwo_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { _s, _args, rv => rv.set_int32(42) }
+}
+
+@c_fn("bv8_test_fn_callback")
+pub fn fn_callback_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { s, args, rv =>
+        assert args.length() == 0
+        assert rv.get(s).is_undefined()
+        rv.set(v8.String.new(s, "Hello callback!"))
+    }
+}
+
+@c_fn("bv8_test_fn_callback2")
+pub fn fn_callback2_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { s, args, rv =>
+        assert args.length() == 2
+        let arg1 = args.get(0)
+        assert arg1.is_string()
+        assert arg1.strict_equals(v8.String.new(s, "arg1"))
+        let arg2 = args.get(1)
+        assert arg2.is_number()
+        assert arg2.strict_equals(v8.Integer.new(s, 2))
+        assert args.get(2).is_undefined()
+        assert rv.get(s).is_undefined()
+        rv.set(v8.String.new(s, "Hello callback!"))
+    }
+}
+
+@c_fn("bv8_test_fn_callback_new")
+pub fn fn_callback_new_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { s, args, rv =>
+        assert args.length() == 0
+        assert args.new_target().is_object()
+        assert args.is_construct_call()
+        let recv = args.this()
+        assert recv.set(s, v8.String.new(s, "works"), v8.Boolean.new(s, true)) == .Some(true)
+        assert rv.get(s).is_undefined()
+        rv.set(recv)
+    }
+}
+
+@c_fn("bv8_test_data_is_true")
+pub fn data_is_true_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { _s, args, _rv =>
+        assert args.data().is_true()
+    }
+}
+
+@c_fn("bv8_test_set_bool")
+pub fn set_bool_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { _s, _args, rv =>
+        rv.set_bool(false)
+    }
+}
+
+@c_fn("bv8_test_set_uint32")
+pub fn set_uint32_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { _s, _args, rv =>
+        rv.set_uint32(69)
+    }
+}
+
+@c_fn("bv8_test_set_null")
+pub fn set_null_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { _s, _args, rv =>
+        rv.set_null()
+    }
+}
+
+@c_fn("bv8_test_set_undefined")
+pub fn set_undefined_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { _s, _args, rv =>
+        rv.set_undefined()
+    }
+}
+
+@c_fn("bv8_test_set_double")
+pub fn set_double_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { _s, _args, rv =>
+        rv.set_double(69.42)
+    }
+}
+
+@c_fn("bv8_test_set_empty_string")
+pub fn set_empty_string_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { _s, _args, rv =>
+        rv.set_empty_string()
+    }
+}
+
+@c_fn("bv8_test_constructor_callback")
+pub fn constructor_callback_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { s, args, rv =>
+        assert args.data().is_undefined()
+        let this = args.this()
+        assert this.set_internal_field(0, v8.Integer.new(s, 42))
+        rv.set(this)
+    }
+}
+
+@c_fn("bv8_test_boom")
+pub fn boom_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { s, _args, _rv =>
+        s.throw_exception(v8.type_error(s, v8.String.new(s, "boom")))
+    }
+}
+
+@c_fn("bv8_test_count_call")
+pub fn count_call_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { s, _args, _rv =>
+        let _ = eval(s, "globalThis.calls = (globalThis.calls ?? 0) + 1")
+    }
+}
+
+@c_fn("bv8_test_call_repr")
+pub fn call_repr_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { s, args, _rv =>
+        let _ = eval(s, "globalThis.calls = (globalThis.calls ?? 0) + 1")
+        if v8.Object.try_from(args.get(0)) is .Some(object) {
+            if object.get(s, v8.String.new(s, "repr")) is .Some(repr) {
+                if v8.Function.try_from(repr) is .Some(repr) {
+                    // An exception from here stays pending until this callback returns.
+                    let _ = v8.Function.call(repr, s, v8.undefined(s), [])
+                }
+            }
+        }
+    }
+}
+
+@c_fn("bv8_test_call_depth")
+pub fn call_depth_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { s, _args, rv =>
+        let depth = match v8.StackTrace.current_stack_trace(s, 5) {
+            .Some(trace) => v8.StackTrace.get_frame_count(trace)
+            .None => 0
+        }
+        rv.set_uint32(depth.to_u32())
+    }
+}
+
+@c_fn("bv8_test_terminate")
+pub fn terminate_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { s, _args, _rv =>
+        s.terminate_execution()
+    }
+}
+
+@c_fn("bv8_test_describe_error")
+pub fn describe_error_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { s, args, rv =>
+        let message = v8.exception_create_message(s, args.get(0))
+        rv.set(v8.Message.get(message, s))
+    }
+}
+
+/// Makes `name` a global function that calls `callback`.
+fn define(s: v8.Scope<v8.InContext>, name: str, callback: std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>) needs { v8.Sys } fails { NotFound } {
+    let function = v8.FunctionTemplate.get_function(v8.FunctionTemplate.new(s, callback), s).get()?
+    let global = v8.Context.global(s.get_current_context(), s)
+    assert global.set(s, v8.String.new(s, name), function) == .Some(true)
+}
+
+/// How often `count_call` or `call_repr` ran in this context.
+fn calls(s: v8.Scope<v8.InContext>) -> i32 needs { v8.Sys } fails { NotFound } {
+    eval(s, "globalThis.calls ?? 0").get()?.int32_value(s).get()?
+}
+
+test "function" {
+    provide { v8.Sys, Callbacks } {
+        with_context { s =>
+            let global = v8.Context.global(s.get_current_context(), s)
+            let recv = global
+            // create function using template
+            let template = v8.FunctionTemplate.new(s, Callbacks.fn_callback())
+            let function = v8.FunctionTemplate.get_function(template, s).get()?
+            let lhs = v8.Context.global(function.get_creation_context(s).get()?, s)
+            assert lhs.strict_equals(global)
+            assert v8.Function.call(function, s, recv, []).get()?.to_str_lossy(s) == "Hello callback!"
+
+            // create function without a template
+            let function = v8.Function.new(s, Callbacks.fn_callback2()).get()?
+            let arg1 = v8.String.new(s, "arg1").to_value()
+            let arg2 = v8.Integer.new(s, 2).to_value()
+            let value = v8.Function.call(function, s, recv, [arg1, arg2]).get()?
+            assert value.to_str_lossy(s) == "Hello callback!"
+
+            // create a function with associated data
+            let data = v8.Boolean.new(s, true).to_value()
+            let function = v8.Function.with_options(s, Callbacks.data_is_true(), .{ data: .Some(data) }).get()?
+            assert v8.Function.call(function, s, recv, []).get()?.is_undefined()
+
+            // create a prototype-less function that throws on new
+            let function = v8.Function.with_options(s, Callbacks.fn_callback(), .{ length: 42, constructor_behavior: .Throw }).get()?
+            assert global.set(s, v8.String.new(s, "f"), function) == .Some(true)
+            assert eval(s, "f.length").get()?.integer_value(s) == .Some(42)
+            assert eval(s, "f.prototype").get()?.is_undefined()
+            assert eval(s, "new f()") is .None // throws
+
+            let function = v8.Function.new(s, Callbacks.fn_callback_new()).get()?
+            assert global.set(s, v8.String.new(s, "f2"), function) == .Some(true)
+            let f2 = v8.Object.try_from(eval(s, "new f2()").get()?).get()?
+            let value = f2.get(s, v8.String.new(s, "works")).get()?
+            assert value.is_boolean()
+            assert value.boolean_value(s)
+
+            let function = v8.Function.try_from(eval(s, "function a() { return 1; }; a").get()?).get()?
+            let value = v8.Function.call(function, s, v8.undefined(s), []).get()?
+            assert v8.Integer.value(v8.Integer.try_from(value).get()?) == 1
+        }?
+    }
+}
+
+test "constructor" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let constructor = v8.Function.try_from(v8.Context.global(s.get_current_context(), s).get(s, v8.String.new(s, "Array")).get()?).get()?
+            let array = v8.Function.new_instance(constructor, s, []).get()?
+            assert v8.Array.try_from(array) is .Some(_)
+        }?
+    }
+}
+
+test "return_value" {
+    provide { v8.Sys, Callbacks } {
+        with_context { s =>
+            let recv = v8.undefined(s)
+            let t = v8.FunctionTemplate.new(s, Callbacks.set_bool())
+            let f = v8.FunctionTemplate.get_function(t, s).get()?
+            let value = v8.Function.call(f, s, recv, []).get()?
+            assert value.is_boolean()
+            assert !value.is_true()
+            let t = v8.FunctionTemplate.new(s, Callbacks.fortytwo())
+            let f = v8.FunctionTemplate.get_function(t, s).get()?
+            let value = v8.Function.call(f, s, recv, []).get()?
+            assert value.is_int32()
+            assert value.int32_value(s) == .Some(42)
+            let t = v8.FunctionTemplate.new(s, Callbacks.set_uint32())
+            let f = v8.FunctionTemplate.get_function(t, s).get()?
+            let value = v8.Function.call(f, s, recv, []).get()?
+            assert value.is_uint32()
+            assert value.uint32_value(s) == .Some(69)
+            let t = v8.FunctionTemplate.new(s, Callbacks.set_null())
+            let f = v8.FunctionTemplate.get_function(t, s).get()?
+            let value = v8.Function.call(f, s, recv, []).get()?
+            assert value.is_null()
+            let t = v8.FunctionTemplate.new(s, Callbacks.set_undefined())
+            let f = v8.FunctionTemplate.get_function(t, s).get()?
+            let value = v8.Function.call(f, s, recv, []).get()?
+            assert value.is_undefined()
+            let t = v8.FunctionTemplate.new(s, Callbacks.set_double())
+            let f = v8.FunctionTemplate.get_function(t, s).get()?
+            let value = v8.Function.call(f, s, recv, []).get()?
+            assert value.is_number()
+            assert value.number_value(s) == .Some(69.42)
+            let t = v8.FunctionTemplate.new(s, Callbacks.set_empty_string())
+            let f = v8.FunctionTemplate.get_function(t, s).get()?
+            let value = v8.Function.call(f, s, recv, []).get()?
+            assert value.is_string()
+            assert value.to_str_lossy(s) == ""
+        }?
+    }
+}
+
+test "function_names" {
+    provide { v8.Sys, Callbacks } {
+        with_context { s =>
+            let global = v8.Context.global(s.get_current_context(), s)
+            // named v8 function
+            let function = v8.FunctionTemplate.get_function(v8.FunctionTemplate.new(s, Callbacks.fortytwo()), s).get()?
+            v8.Function.set_name(function, v8.String.new(s, "fooBar"))
+            let _ = global.set(s, v8.String.new(s, "magicFn"), function)
+            assert eval(s, "magicFn() === 42").get()?.is_true()
+            assert eval(s, "magicFn.toString()").get()?.to_str_lossy(s) == "function fooBar() { [native code] }"
+            assert v8.Function.get_name(function, s).to_str_lossy(s) == "fooBar"
+            // anon v8 function
+            let function = v8.FunctionTemplate.get_function(v8.FunctionTemplate.new(s, Callbacks.fortytwo()), s).get()?
+            let _ = global.set(s, v8.String.new(s, "anonFn"), function)
+            assert eval(s, "anonFn() === 42").get()?.is_true()
+            assert eval(s, "anonFn.toString()").get()?.to_str_lossy(s) == "function () { [native code] }"
+            assert v8.Function.get_name(function, s).to_str_lossy(s) == ""
+        }?
+    }
+}
+
+test "context_from_object_template" {
+    provide { v8.Sys, Callbacks } {
+        with_isolate { s =>
+            let template = v8.ObjectTemplate.new(s)
+            template.set_property(v8.String.new(s, "f"), v8.FunctionTemplate.new(s, Callbacks.fortytwo()), .{})
+            let context = v8.Context.from_template(s, template)
+            s.enter(context) { s =>
+                assert eval(s, "f()").get()?.strict_equals(v8.Integer.new(s, 42))
+            }?
+        }?
+    }
+}
+
+test "object_template" {
+    provide { v8.Sys, Callbacks } {
+        with_context { s =>
+            let template = v8.ObjectTemplate.new(s)
+            v8.ObjectTemplate.set_internal_field_count(template, 1)
+            template.set_property(
+                v8.String.new(s, "f"),
+                v8.FunctionTemplate.new(s, Callbacks.fortytwo()),
+                .{ read_only: true, dont_enum: true, dont_delete: true },
+            )
+            let object = v8.ObjectTemplate.new_instance(template, s).get()?
+            assert !object.is_null_or_undefined()
+            assert object.internal_field_count() == 1
+
+            let data = object.get_internal_field(s, 0).get()?
+            assert data.is_value()
+            assert v8.Value.try_from(data).get()?.is_undefined()
+            let fortytwo = v8.Integer.new(s, 42)
+            assert object.set_internal_field(0, fortytwo)
+            let data = object.get_internal_field(s, 0).get()?
+            assert data.is_value()
+            assert v8.Value.try_from(data).get()?.same_value(fortytwo)
+
+            let _ = v8.Context.global(s.get_current_context(), s).define_own_property(s, v8.String.new(s, "g"), object, .{ dont_enum: true })
+            let actual = eval(s, r#"{
+                const d = Object.getOwnPropertyDescriptor(globalThis, "g");
+                [d.configurable, d.enumerable, d.writable].toString()
+            }"#).get()?
+            assert actual.to_str_lossy(s) == "true,false,true"
+            assert eval(s, "g.f()").get()?.strict_equals(fortytwo)
+            let actual = eval(s, r#"{
+                const d = Object.getOwnPropertyDescriptor(g, "f");
+                [d.configurable, d.enumerable, d.writable].toString()
+            }"#).get()?
+            assert actual.to_str_lossy(s) == "false,false,false"
+        }?
+    }
+}
+
+test "object_template_from_function_template" {
+    provide { v8.Sys, Callbacks } {
+        with_context { s =>
+            let function_template = v8.FunctionTemplate.new(s, Callbacks.fortytwo())
+            v8.FunctionTemplate.set_class_name(function_template, v8.String.new(s, "fortytwo"))
+            let object_template = v8.ObjectTemplate.new_from_template(s, function_template)
+            assert v8.ObjectTemplate.internal_field_count(object_template) == 0
+            let object = v8.ObjectTemplate.new_instance(object_template, s).get()?
+            assert !object.is_null_or_undefined()
+            let _ = v8.Context.global(s.get_current_context(), s).set(s, v8.String.new(s, "g"), object)
+            assert eval(s, "g.constructor.name").get()?.to_str_lossy(s) == "fortytwo"
+        }?
+    }
+}
+
+test "object_template_immutable_proto" {
+    provide { v8.Sys } {
+        with_isolate { s =>
+            let template = v8.ObjectTemplate.new(s)
+            v8.ObjectTemplate.set_immutable_proto(template)
+            let context = v8.Context.from_template(s, template)
+            s.enter(context) { s =>
+                let actual = eval(s, r#"{
+                    let r = 0;
+                    try {
+                        Object.setPrototypeOf(globalThis, {});
+                    } catch {
+                        r = 42;
+                    }
+                    String(r);
+                }"#).get()?
+                assert actual.to_str_lossy(s) == "42"
+            }?
+        }?
+    }
+}
+
+test "function_template_prototype" {
+    provide { v8.Sys, Callbacks } {
+        with_context { s =>
+            let template = v8.FunctionTemplate.new(s, Callbacks.fortytwo())
+            let prototype = v8.FunctionTemplate.prototype_template(template, s)
+            let amount = v8.String.new(s, "amount")
+            prototype.set_property(amount, v8.Number.new(s, 1.0), .{})
+            let function = v8.FunctionTemplate.get_function(template, s).get()?
+            let global = v8.Context.global(s.get_current_context(), s)
+            let object1 = v8.Function.new_instance(function, s, []).get()?
+            let _ = global.set(s, v8.String.new(s, "ob1"), object1)
+            assert eval(s, "ob1.amount").get()?.number_value(s) == .Some(1.0)
+            let object2 = v8.Function.new_instance(function, s, []).get()?
+            let _ = global.set(s, v8.String.new(s, "ob2"), object2)
+            assert eval(s, "ob2.amount").get()?.number_value(s) == .Some(1.0)
+
+            assert eval(s, "ob1.amount = 2") is .Some(_)
+            assert eval(s, "ob1.amount").get()?.number_value(s) == .Some(2.0)
+            // We need to get the prototype of the object to change it, it is not the same object as the
+            // prototype template!
+            let _ = object2.get_prototype(s).to_object(s).get()?.set(s, amount, v8.Number.new(s, 3.0))
+            assert eval(s, "ob1.amount").get()?.number_value(s) == .Some(2.0)
+            assert eval(s, "ob2.amount").get()?.number_value(s) == .Some(3.0)
+        }?
+    }
+}
+
+test "instance_template_with_internal_field" {
+    provide { v8.Sys, Callbacks } {
+        with_context { s =>
+            let template = v8.FunctionTemplate.new(s, Callbacks.constructor_callback())
+            v8.ObjectTemplate.set_internal_field_count(v8.FunctionTemplate.instance_template(template, s), 1)
+            let function = v8.FunctionTemplate.get_function(template, s).get()?
+            let _ = v8.Context.global(s.get_current_context(), s).set(s, v8.String.new(s, "WithInternalField"), function)
+            let object = eval(s, "new WithInternalField()").get()?.to_object(s).get()?
+            let field = v8.Value.try_from(object.get_internal_field(s, 0).get()?).get()?
+            assert field.integer_value(s) == .Some(42)
+        }?
+    }
+}
+
+test "function_template_has_instance" {
+    provide { v8.Sys, Callbacks } {
+        with_context { s =>
+            let template = v8.FunctionTemplate.new(s, Callbacks.fortytwo())
+            let function = v8.FunctionTemplate.get_function(template, s).get()?
+            let instance = v8.Function.new_instance(function, s, []).get()?
+            assert v8.FunctionTemplate.has_instance(template, instance)
+            assert !v8.FunctionTemplate.has_instance(template, v8.Object.new(s))
+            let unrelated = v8.FunctionTemplate.new(s, Callbacks.fortytwo())
+            assert !v8.FunctionTemplate.has_instance(unrelated, instance)
+        }?
+    }
+}
+
+test "create_message_argument_lifetimes" {
+    provide { v8.Sys, Callbacks } {
+        with_context { s =>
+            define(s, "describe", Callbacks.describe_error())?
+            assert eval(s, "describe(new Error('test'))").get()?.to_str_lossy(s) == "Uncaught Error: test"
+        }?
+    }
+}
+
+test "bubbling_up_exception" {
+    provide { v8.Sys, Callbacks } {
+        with_context { s =>
+            define(s, "boom", Callbacks.boom())?
+            s.try_catch { s, tc =>
+                assert eval(s, "try { boom() } catch (e) { e.message }").get()?.to_str_lossy(s) == "boom"
+                assert !tc.has_caught()
+                assert tc.exception(s) is .None
+            }?
+        }?
+    }
+}
+
+test "bubbling_up_exception_in_function_call" {
+    provide { v8.Sys, Callbacks } {
+        with_context { s =>
+            define(s, "boom", Callbacks.boom())?
+            let code = "(function () { return function callBoom() { try { boom() } catch (e) {} } })()"
+            s.try_catch { s, tc =>
+                let call_boom = v8.Function.try_from(eval(s, code).get()?).get()?
+                let _ = v8.Function.call(call_boom, s, v8.undefined(s), [])
+                assert !tc.has_caught()
+                assert tc.exception(s) is .None
+            }?
+        }?
+    }
+}
+
+test "exception_thrown_but_continues_execution" {
+    provide { v8.Sys, Callbacks } {
+        with_context { s =>
+            define(s, "print", Callbacks.call_repr())?
+            s.try_catch { s, tc =>
+                let result = eval(s, r#"
+                    print({ repr: function() { return "object_with_ok_repr"; } });
+                    print({ repr: function() { boom } });
+                    print("this should not be reachable");
+                "#)
+                assert result is .None
+                assert tc.has_caught()
+            }
+            assert calls(s)? == 2
+        }?
+    }
+}
+
+test "current_stack_trace" {
+    provide { v8.Sys, Callbacks } {
+        with_context { s =>
+            define(s, "callDepth", Callbacks.call_depth())?
+            assert eval(s, "callDepth()").get()?.uint32_value(s) == .Some(1)
+            assert eval(s, "(_ => (_ => callDepth())())()").get()?.uint32_value(s) == .Some(3)
+            let too_deep = "(_ => (_ => (_ => (_ => (_ => (_ => (_ => callDepth())())())())())())())()"
+            assert eval(s, too_deep).get()?.uint32_value(s) == .Some(5)
+        }?
+    }
+}
+
+test "microtasks" {
+    provide { v8.Sys, Callbacks } {
+        with_context { s =>
+            assert s.get_microtasks_policy() == .Auto
+            s.set_microtasks_policy(.Explicit)
+            assert s.get_microtasks_policy() == .Explicit
+            s.perform_microtask_checkpoint()
+
+            let function = v8.Function.new(s, Callbacks.count_call()).get()?
+            s.enqueue_microtask(function)
+            // Flushes the microtasks queue unless the policy is set to explicit.
+            assert eval(s, "") is .Some(_)
+            assert calls(s)? == 0
+            s.perform_microtask_checkpoint()
+            assert calls(s)? == 1
+
+            s.set_microtasks_policy(.Auto)
+            assert s.get_microtasks_policy() == .Auto
+            s.enqueue_microtask(function)
+            assert eval(s, "") is .Some(_)
+            assert calls(s)? == 2
+        }?
+    }
+}
+
+// The original terminates from another thread; there is no thread-safe handle here yet.
+test "terminate_execution" {
+    provide { v8.Sys, Callbacks } {
+        with_context { s =>
+            define(s, "terminate", Callbacks.terminate())?
+            s.try_catch { s, tc =>
+                assert eval(s, "for (;;) terminate()") is .None
+                assert tc.has_terminated()
+                assert !tc.can_continue()
+            }
+            // The isolate is usable again.
+            assert !s.is_execution_terminating()
+            assert eval(s, "1 + 1").get()?.int32_value(s) == .Some(2)
+        }?
+    }
+}

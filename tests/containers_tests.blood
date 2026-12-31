@@ -1,0 +1,320 @@
+// Ported from rusty_v8's tests/test_api.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+test "map" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let map = v8.Map.new(s)
+            assert v8.Map.size(map) == 0
+
+            let key = v8.Object.new(s)
+            let value = v8.Integer.new(s, 1337)
+            assert v8.Map.has(map, s, key) == .Some(false)
+            assert v8.Map.get(map, s, key).get()?.is_undefined()
+            assert v8.Map.set(map, s, key, value).get()?.is_same(map)
+            assert v8.Map.has(map, s, key) == .Some(true)
+            assert v8.Map.size(map) == 1
+            assert v8.Map.get(map, s, key).get()?.strict_equals(value)
+
+            v8.Map.clear(map)
+            assert v8.Map.size(map) == 0
+
+            let key = v8.String.new(s, "key")
+            assert v8.Map.delete(map, s, key) == .Some(false)
+            let _ = v8.Map.set(map, s, key, v8.Integer.new(s, 42))
+            assert v8.Map.size(map) == 1
+            assert v8.Map.delete(map, s, key) == .Some(true)
+            assert v8.Map.size(map) == 0
+        }?
+    }
+}
+
+test "test_map_api" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let value = eval(s, "new Map([['r','s'],['v',8]])").get()?
+            assert value.is_map()
+            let map = v8.Map.try_from(value).get()?
+            assert value.is_same(map)
+            assert !value.is_same(v8.Object.new(s))
+            assert v8.Map.size(map) == 2
+            let entries = v8.Map.as_array(map, s)
+            assert v8.Array.length(entries) == 4
+            assert entries.get_index(s, 0).get()?.same_value_zero(v8.String.new(s, "r"))
+            assert entries.get_index(s, 1).get()?.same_value_zero(v8.String.new(s, "s"))
+            assert entries.get_index(s, 2).get()?.same_value_zero(v8.String.new(s, "v"))
+            assert entries.get_index(s, 3).get()?.same_value_zero(v8.Number.new(s, 8.0))
+        }?
+    }
+}
+
+test "set" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let set = v8.Set.new(s)
+            assert v8.Set.size(set) == 0
+
+            let key = v8.Object.new(s)
+            assert v8.Set.has(set, s, key) == .Some(false)
+            assert v8.Set.add(set, s, key).get()?.is_same(set)
+            assert v8.Set.has(set, s, key) == .Some(true)
+            assert v8.Set.size(set) == 1
+
+            v8.Set.clear(set)
+            assert v8.Set.size(set) == 0
+
+            let key = v8.String.new(s, "key")
+            assert v8.Set.delete(set, s, key) == .Some(false)
+            let _ = v8.Set.add(set, s, key)
+            assert v8.Set.size(set) == 1
+            assert v8.Set.delete(set, s, key) == .Some(true)
+            assert v8.Set.size(set) == 0
+        }?
+    }
+}
+
+test "array" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let s1 = v8.String.new(s, "a")
+            let s2 = v8.String.new(s, "b")
+            let array = v8.Array.new(s, 2)
+            assert v8.Array.length(array) == 2
+            let lhs = v8.Context.global(array.get_creation_context(s).get()?, s)
+            assert lhs.strict_equals(v8.Context.global(s.get_current_context(), s))
+            let _ = array.set_index(s, 0, s1)
+            let _ = array.set_index(s, 1, s2)
+            assert array.get_index(s, 0).get()?.same_value(s1)
+            assert array.get_index(s, 1).get()?.same_value(s2)
+
+            assert v8.Array.length(v8.Array.new_with_elements(s, [])) == 0
+
+            let array = v8.Array.new_with_elements(s, [s1.to_value(), s2.to_value()])
+            assert v8.Array.length(array) == 2
+            assert array.get_index(s, 0).get()?.same_value(s1)
+            assert array.get_index(s, 1).get()?.same_value(s2)
+            assert array.has_index(s, 1) == .Some(true)
+            assert array.delete_index(s, 1) == .Some(true)
+            assert array.has_index(s, 1) == .Some(false)
+        }?
+    }
+}
+
+test "primitive_array" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let array = v8.PrimitiveArray.new(s, 3)
+            assert v8.PrimitiveArray.length(array) == 3
+            for i in 0..3 { assert v8.PrimitiveArray.get(array, s, i).is_undefined() }
+            v8.PrimitiveArray.set(array, s, 1, v8.String.new(s, "test"))
+            assert v8.PrimitiveArray.get(array, s, 0).is_undefined()
+            assert v8.PrimitiveArray.get(array, s, 1).is_string()
+            v8.PrimitiveArray.set(array, s, 2, v8.Number.new(s, 0.42))
+            assert v8.PrimitiveArray.get(array, s, 0).is_undefined()
+            assert v8.PrimitiveArray.get(array, s, 1).is_string()
+            assert v8.PrimitiveArray.get(array, s, 2).is_number()
+        }
+    }
+}
+
+test "preview_entries" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let obj = eval(s, "var set = new Set([1,2,3]); set.delete(1); set.keys()").get()?.to_object(s).get()?
+            let (preview, is_key_value) = obj.preview_entries(s)
+            let preview = preview.get()?
+            assert !is_key_value
+            assert v8.Array.length(preview) == 2
+            assert preview.get_index(s, 0).get()?.number_value(s) == .Some(2.0)
+            assert preview.get_index(s, 1).get()?.number_value(s) == .Some(3.0)
+
+            let obj = eval(s, "var set = new Set([1,2,3]); set.delete(2); set.entries()").get()?.to_object(s).get()?
+            let (preview, is_key_value) = obj.preview_entries(s)
+            let preview = preview.get()?
+            assert is_key_value
+            assert v8.Array.length(preview) == 4
+            assert preview.get_index(s, 0).get()?.number_value(s) == .Some(1.0)
+            assert preview.get_index(s, 1).get()?.number_value(s) == .Some(1.0)
+            assert preview.get_index(s, 2).get()?.number_value(s) == .Some(3.0)
+            assert preview.get_index(s, 3).get()?.number_value(s) == .Some(3.0)
+        }?
+    }
+}
+
+test "date" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let time = 1291404900000.0 // 2010-12-03 20:35:00 - Mees <3
+            let date = v8.Date.new(s, time).get()?
+            assert v8.Date.value_of(date) == time
+            let _ = v8.Context.global(s.get_current_context(), s).set(s, v8.String.new(s, "d"), date)
+            assert eval(s, "d.toISOString()").get()?.to_str_lossy(s) == "2010-12-03T19:35:00.000Z"
+            // V8 chops off fractions.
+            let date = v8.Date.new(s, 3.14159).get()?
+            assert v8.Date.value_of(date) == 3.0
+            assert date.number_value(s) == .Some(3.0)
+        }?
+    }
+}
+
+test "date_to_string" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let date = v8.Date.new(s, 1291404900000.0).get()?
+            assert v8.String.to_str_lossy(v8.Date.to_iso_string(date, s), s) == "2010-12-03T19:35:00.000Z"
+            assert v8.String.to_str_lossy(v8.Date.to_utc_string(date, s), s) == "Fri, 03 Dec 2010 19:35:00 GMT"
+        }?
+    }
+}
+
+test "date_parse" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let date = v8.Date.parse(s, v8.String.new(s, "2010-12-03T19:35:00.000Z")).get()?
+            assert v8.Date.value_of(date) == 1291404900000.0
+            assert v8.String.to_str_lossy(v8.Date.to_iso_string(date, s), s) == "2010-12-03T19:35:00.000Z"
+            // An unparsable string yields a Date whose value is NaN rather than an empty handle.
+            let date = v8.Date.parse(s, v8.String.new(s, "not a date at all")).get()?
+            assert v8.Date.value_of(date).is_nan()
+            // Stringifying a NaN date does not throw the way JS `toISOString()` does.
+            assert v8.String.to_str_lossy(v8.Date.to_iso_string(date, s), s) == "Invalid Date"
+            assert v8.String.to_str_lossy(v8.Date.to_utc_string(date, s), s) == "Invalid Date"
+        }?
+    }
+}
+
+test "test_regexp" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let regexp = v8.RegExp.new(s, v8.String.new(s, "ab+c"), .{}).get()?
+            assert v8.String.to_str_lossy(v8.RegExp.get_source(regexp, s), s) == "ab+c"
+            let result = v8.Object.try_from(v8.RegExp.exec(regexp, s, v8.String.new(s, "abbbc")).get()?).get()?
+            assert result.get_index(s, 0).get()?.to_str_lossy(s) == "abbbc"
+            assert result.get(s, v8.String.new(s, "index")).get()?.number_value(s) == .Some(0.0)
+            assert result.get(s, v8.String.new(s, "input")).get()?.to_str_lossy(s) == "abbbc"
+            assert result.get(s, v8.String.new(s, "groups")).get()?.is_undefined()
+
+            assert v8.RegExp.exec(regexp, s, v8.String.new(s, "xyz")).get()?.is_null()
+        }?
+    }
+}
+
+test "promise_resolved" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let resolver = v8.PromiseResolver.new(s).get()?
+            let promise = v8.PromiseResolver.get_promise(resolver, s)
+            assert !v8.Promise.has_handler(promise)
+            assert v8.Promise.state(promise) == .Pending
+            let _ = v8.PromiseResolver.resolve(resolver, s, v8.String.new(s, "test"))
+            assert v8.Promise.state(promise) == .Fulfilled
+            assert v8.Promise.result(promise, s).to_str_lossy(s) == "test"
+            // Resolve again with different value, since promise is already in
+            // `Fulfilled` state it should be ignored.
+            let _ = v8.PromiseResolver.resolve(resolver, s, v8.String.new(s, "test2"))
+            assert v8.Promise.result(promise, s).to_str_lossy(s) == "test"
+        }?
+    }
+}
+
+test "promise_rejected" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let resolver = v8.PromiseResolver.new(s).get()?
+            let promise = v8.PromiseResolver.get_promise(resolver, s)
+            assert !v8.Promise.has_handler(promise)
+            assert v8.Promise.state(promise) == .Pending
+            assert v8.PromiseResolver.reject(resolver, s, v8.String.new(s, "test")) == .Some(true)
+            assert v8.Promise.state(promise) == .Rejected
+            assert v8.Promise.result(promise, s).to_str_lossy(s) == "test"
+            // Reject again with different value, since promise is already in `Rejected`
+            // state it should be ignored.
+            let _ = v8.PromiseResolver.reject(resolver, s, v8.String.new(s, "test2"))
+            assert v8.Promise.result(promise, s).to_str_lossy(s) == "test"
+        }?
+    }
+}
+
+test "proxy" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let target = v8.Object.new(s)
+            let handler = v8.Object.new(s)
+            let proxy = v8.Proxy.new(s, target, handler).get()?
+            assert v8.Proxy.get_target(proxy, s).is_same(target)
+            assert v8.Proxy.get_handler(proxy, s).is_same(handler)
+            assert !v8.Proxy.is_revoked(proxy)
+            v8.Proxy.revoke(proxy)
+            assert v8.Proxy.is_revoked(proxy)
+        }?
+    }
+}
+
+// The parts about BackingStore are left out: it is not bound yet. Reading and writing is ours.
+test "array_buffer" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let ab = v8.ArrayBuffer.new(s, 42)
+            assert v8.ArrayBuffer.byte_length(ab) == 42
+            assert !v8.ArrayBuffer.was_detached(ab)
+            assert v8.ArrayBuffer.is_detachable(ab)
+
+            let bytes: [u8; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+            assert v8.ArrayBuffer.write(ab, 2, bytes) == 10
+            let out: [u8; 10] = [0; 10]
+            assert v8.ArrayBuffer.read(ab, 2, mut out) == 10
+            assert out == bytes
+            // Reads and writes stop at the end of the buffer.
+            assert v8.ArrayBuffer.write(ab, 40, bytes) == 2
+            assert v8.ArrayBuffer.read(ab, 41, mut out) == 1
+            assert out[0] == 1
+            assert v8.ArrayBuffer.read(ab, 100, mut out) == 0
+
+            assert v8.ArrayBuffer.detach(ab) == .Some(true)
+            assert v8.ArrayBuffer.byte_length(ab) == 0
+            assert v8.ArrayBuffer.was_detached(ab)
+            assert v8.ArrayBuffer.read(ab, 0, mut out) == 0
+            assert v8.ArrayBuffer.detach(ab) == .Some(true) // Calling it twice should be a no-op.
+
+            // detecting if it was detached on a zero-length ArrayBuffer should work
+            let empty_ab = v8.ArrayBuffer.new(s, 0)
+            assert !v8.ArrayBuffer.was_detached(empty_ab)
+            assert v8.ArrayBuffer.detach(empty_ab) == .Some(true)
+            assert v8.ArrayBuffer.was_detached(empty_ab)
+        }
+    }
+}
+
+test "array_buffer_view" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let value = eval(s, "new Uint8Array(new Uint8Array([22,22,23,23,23,23]).buffer, 2, 4)").get()?
+            let view_ = v8.ArrayBufferView.try_from(value).get()?
+            assert v8.ArrayBufferView.byte_length(view_) == 4
+            assert v8.ArrayBufferView.byte_offset(view_) == 2
+            let dest: [u8; 4] = [0; 4]
+            assert v8.ArrayBufferView.copy_contents(view_, mut dest) == 4
+            assert dest == [23, 23, 23, 23]
+            let ab = v8.ArrayBufferView.buffer(view_, s).get()?
+            assert v8.ArrayBuffer.byte_length(ab) == 6
+        }?
+    }
+}
+
+test "uint8_array" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let view_ = v8.ArrayBufferView.try_from(eval(s, "new Uint8Array([23,23,23,23])").get()?).get()?
+            assert v8.ArrayBufferView.byte_length(view_) == 4
+            assert v8.ArrayBufferView.byte_offset(view_) == 0
+            let dest: [u8; 4] = [0; 4]
+            assert v8.ArrayBufferView.copy_contents(view_, mut dest) == 4
+            assert dest == [23, 23, 23, 23]
+            let ab = v8.ArrayBufferView.buffer(view_, s).get()?
+            assert v8.Uint8Array.new(s, ab, 0, 0) is .Some(_)
+            assert v8.Uint8Array.new(s, ab, 1, 3) is .Some(_)
+            assert v8.Uint8Array.new(s, ab, 1, 4) is .None
+        }?
+    }
+}

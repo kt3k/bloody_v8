@@ -1,0 +1,284 @@
+// Ported from rusty_v8's tests/test_api.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+test "object" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let null = v8.null(s)
+            let n1 = v8.String.new(s, "a")
+            let n2 = v8.String.new(s, "b")
+            let p = v8.String.new(s, "p")
+            let v1 = v8.Number.new(s, 1.0).to_value()
+            let v2 = v8.Number.new(s, 2.0).to_value()
+            let object = v8.Object.with_prototype_and_properties(s, null, [n1, n2], [v1, v2])
+            assert !object.is_null_or_undefined()
+            let lhs = v8.Context.global(object.get_creation_context(s).get()?, s)
+            let global = v8.Context.global(s.get_current_context(), s)
+            assert lhs.strict_equals(global)
+
+            let object_ = v8.Object.new(s)
+            assert !object_.is_null_or_undefined()
+            let id = object_.get_identity_hash()
+            assert id.to_u32() == object_.get_hash()
+            assert id.to_u32() != v8.Object.new(s).get_hash()
+
+            assert object.has(s, n1) == .Some(true)
+            assert object.has_own_property(s, n1) == .Some(true)
+            let n_unused = v8.String.new(s, "unused")
+            assert object.has(s, n_unused) == .Some(false)
+            assert object.has_own_property(s, n_unused) == .Some(false)
+            assert object.delete(s, n1) == .Some(true)
+            assert object.has(s, n1) == .Some(false)
+            assert object.has_own_property(s, n1) == .Some(false)
+
+            let _ = global.set(s, v8.String.new(s, "o"), object)
+            assert eval(s, "Object.isExtensible(o)").get()?.is_true()
+            assert eval(s, "Object.isSealed(o)").get()?.is_false()
+            assert eval(s, "Object.isFrozen(o)").get()?.is_false()
+
+            assert object.set_integrity_level(s, .Sealed) == .Some(true)
+            assert eval(s, "Object.isExtensible(o)").get()?.is_false()
+            assert eval(s, "Object.isSealed(o)").get()?.is_true()
+            assert eval(s, "Object.isFrozen(o)").get()?.is_false()
+            // Creating new properties is not allowed anymore
+            assert eval(s, "o.p = true") is .Some(_)
+            assert object.has(s, p) == .Some(false)
+            // Deleting properties is not allowed anymore
+            assert eval(s, "delete o.b") is .Some(_)
+            assert object.has(s, n2) == .Some(true)
+            // But we can still write new values.
+            assert eval(s, "o.b = true; o.b").get()?.is_true()
+
+            assert object.set_integrity_level(s, .Frozen) == .Some(true)
+            assert eval(s, "Object.isExtensible(o)").get()?.is_false()
+            assert eval(s, "Object.isSealed(o)").get()?.is_true()
+            assert eval(s, "Object.isFrozen(o)").get()?.is_true()
+            assert eval(s, "o.p = true") is .Some(_)
+            assert object.has(s, p) == .Some(false)
+            assert eval(s, "delete o.b") is .Some(_)
+            assert object.has(s, n2) == .Some(true)
+            // And we can also not write new values
+            assert eval(s, "o.b = false; o.b").get()?.is_true()
+        }?
+    }
+}
+
+test "create_data_property" {
+    provide { v8.Sys } {
+        with_context { s =>
+            assert eval(s, "var a = {};") is .Some(_)
+            let global = v8.Context.global(s.get_current_context(), s)
+            let obj = global.get(s, v8.String.new(s, "a")).get()?
+            assert obj.is_object()
+            let obj = obj.to_object(s).get()?
+            let key = v8.String.new(s, "foo")
+            let value = v8.String.new(s, "bar")
+            assert obj.create_data_property(s, key, value) == .Some(true)
+            assert value.strict_equals(obj.get(s, key).get()?)
+            let key2 = v8.String.new(s, "foo2")
+            assert obj.set(s, key2, value) == .Some(true)
+            assert value.strict_equals(obj.get(s, key2).get()?)
+        }?
+    }
+}
+
+test "get_constructor_name" {
+    provide { v8.Sys } {
+        with_context { s =>
+            assert eval(s, r#"
+                function Parent() {};
+                function Child() {};
+                Child.prototype = new Parent();
+                Child.prototype.constructor = Child;
+                var outer = { inner: (0, function() { }) };
+                var p = new Parent();
+                var c = new Child();
+                var x = new outer.inner();
+                var proto = Child.prototype;
+            "#) is .Some(_)
+            for (code, name) in [("p", "Parent"), ("c", "Child"), ("x", "outer.inner"), ("proto", "Parent")] {
+                let object = v8.Object.try_from(eval(s, code).get()?).get()?
+                assert v8.String.to_str_lossy(object.get_constructor_name(s), s) == name
+            }
+        }?
+    }
+}
+
+test "get_own_property_descriptor" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let obj = eval(s, "({ a: 1 })").get()?.to_object(s).get()?
+            let desc = obj.get_own_property_descriptor(s, v8.String.new(s, "a")).get()?.to_object(s).get()?
+            assert desc.get(s, v8.String.new(s, "value")).get()?.is_number()
+            for name in ["writable", "enumerable", "configurable"] {
+                let value = desc.get(s, v8.String.new(s, name)).get()?
+                assert value.is_boolean()
+                assert value.boolean_value(s)
+            }
+            assert desc.get(s, v8.String.new(s, "get")).get()?.is_undefined()
+            assert desc.get(s, v8.String.new(s, "set")).get()?.is_undefined()
+            // doesn't exist
+            assert obj.get_own_property_descriptor(s, v8.String.new(s, "b")).get()?.is_undefined()
+        }?
+    }
+}
+
+test "get_property_attributes" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let obj = eval(s, "({ a: 1 })").get()?.to_object(s).get()?
+            let key = v8.String.new(s, "a")
+            let attrs = obj.get_property_attributes(s, key).get()?
+            assert !attrs.read_only
+            assert !attrs.dont_enum
+            assert !attrs.dont_delete
+            assert attrs.is_none()
+            assert obj.get_real_named_property(s, key).get()?.is_number()
+            assert obj.get_real_named_property_attributes(s, key).get()?.is_none()
+            // doesn't exist
+            assert obj.get_property_attributes(s, v8.String.new(s, "b")).get()?.is_none()
+            // exception
+            let key = eval(s, "({ toString() { throw 'foo' } })").get()?
+            s.try_catch { s, tc =>
+                assert obj.get_property_attributes(s, key) is .None
+                assert tc.has_caught()
+            }
+        }?
+    }
+}
+
+test "test_object_get_property_names" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let js_test_str = v8.String.new(s, "test")
+            let js_proto_test_str = v8.String.new(s, "proto_test")
+            let js_test_symbol = eval(s, "Symbol('test_symbol')").get()?
+            let js_null = v8.null(s)
+            let js_sort_fn = v8.Function.try_from(eval(s, "Array.prototype.sort").get()?).get()?
+
+            let obj = v8.Object.new(s)
+            let _ = obj.set(s, js_test_str, js_null)
+            let proto_obj = v8.Object.new(s)
+            let _ = proto_obj.set(s, js_proto_test_str, js_null)
+            let _ = obj.set_prototype(s, proto_obj)
+            let names = obj.get_own_property_names(s, .{}).get()?
+            assert v8.Array.length(names) == 1
+            assert names.get_index(s, 0).get()?.same_value_zero(js_test_str)
+            let names = proto_obj.get_own_property_names(s, .{}).get()?
+            assert v8.Array.length(names) == 1
+            assert names.get_index(s, 0).get()?.same_value_zero(js_proto_test_str)
+            let names = obj.get_property_names(s, .{}).get()?
+            assert v8.Function.call(js_sort_fn, s, names, []) is .Some(_)
+            assert v8.Array.length(names) == 2
+            assert names.get_index(s, 0).get()?.same_value_zero(js_proto_test_str)
+            assert names.get_index(s, 1).get()?.same_value_zero(js_test_str)
+
+            let obj = v8.Object.new(s)
+            let _ = obj.set(s, js_test_str, js_null)
+            let _ = obj.set(s, js_test_symbol, js_null)
+            let names = obj.get_own_property_names(s, .{}).get()?
+            assert v8.Array.length(names) == 1
+            assert names.get_index(s, 0).get()?.same_value_zero(js_test_str)
+            let names = obj.get_property_names(s, .{ mode: .IncludePrototypes, index_filter: .IncludeIndices }).get()?
+            assert v8.Array.length(names) == 1
+            assert names.get_index(s, 0).get()?.same_value_zero(js_test_str)
+
+            let obj = eval(s, "({ 'a': 3, 2: 'b', '7': 'c' })").get()?.to_object(s).get()?
+            let names = obj.get_own_property_names(s, .{}).get()?
+            assert v8.Array.length(names) == 3
+            assert names.get_index(s, 0).get()?.same_value_zero(v8.Integer.new(s, 2))
+            assert names.get_index(s, 1).get()?.same_value_zero(v8.Integer.new(s, 7))
+            assert names.get_index(s, 2).get()?.same_value_zero(v8.String.new(s, "a"))
+            let names = obj.get_own_property_names(s, .{ key_conversion: .ConvertToString }).get()?
+            assert v8.Array.length(names) == 3
+            assert names.get_index(s, 0).get()?.same_value_zero(v8.String.new(s, "2"))
+            assert names.get_index(s, 1).get()?.same_value_zero(v8.String.new(s, "7"))
+            assert names.get_index(s, 2).get()?.same_value_zero(v8.String.new(s, "a"))
+            let names = obj.get_property_names(s, .{ key_conversion: .ConvertToString }).get()?
+            assert v8.Array.length(names) == 3
+            assert names.get_index(s, 0).get()?.same_value_zero(v8.String.new(s, "2"))
+            assert names.get_index(s, 1).get()?.same_value_zero(v8.String.new(s, "7"))
+            assert names.get_index(s, 2).get()?.same_value_zero(v8.String.new(s, "a"))
+        }?
+    }
+}
+
+test "test_prototype_api" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let obj = v8.Object.new(s)
+            let proto_obj = v8.Object.new(s)
+            let key = v8.String.new(s, "test_proto_key")
+            let _ = proto_obj.set(s, key, v8.String.new(s, "test_proto_value"))
+            let _ = obj.set_prototype(s, proto_obj)
+            assert obj.get_prototype(s).same_value(proto_obj)
+            let sub_gotten = obj.get(s, key).get()?
+            assert sub_gotten.is_string()
+            assert sub_gotten.to_str_lossy(s) == "test_proto_value"
+
+            let obj = v8.Object.new(s)
+            let _ = obj.set_prototype(s, v8.null(s))
+            assert obj.get_prototype(s).is_null()
+
+            let obj = eval(s, "({ __proto__: null })").get()?.to_object(s).get()?
+            assert obj.get_prototype(s).is_null()
+        }?
+    }
+}
+
+test "no_internal_field" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let object = v8.Object.new(s)
+            let value = v8.Integer.new(s, 42)
+            assert object.internal_field_count() == 0
+            for index in [0u64, 1, 1337] {
+                assert object.get_internal_field(s, index) is .None
+                assert !object.set_internal_field(index, value)
+                assert object.get_internal_field(s, index) is .None
+            }
+        }
+    }
+}
+
+test "object_is_constructor_and_call_as_constructor" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let ctor = v8.Object.try_from(eval(s, "(function Foo() { this.x = 42; })").get()?).get()?
+            assert ctor.is_constructor()
+            assert ctor.is_callable()
+            let instance = v8.Object.try_from(ctor.call_as_constructor(s, []).get()?).get()?
+            assert instance.get(s, v8.String.new(s, "x")).get()?.int32_value(s) == .Some(42)
+            // Arrow functions are callable but not constructors.
+            let arrow = v8.Object.try_from(eval(s, "(() => {})").get()?).get()?
+            assert arrow.is_callable()
+            assert !arrow.is_constructor()
+            // A plain object is neither.
+            let plain = v8.Object.new(s)
+            assert !plain.is_constructor()
+            assert plain.call_as_constructor(s, []) is .None
+        }?
+    }
+}
+
+// From object_call_as_function_with_context.
+test "object_call_as_function" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let object = v8.Object.try_from(eval(s, "(function () { return 1; })").get()?).get()?
+            let result = object.call_as_function(s, v8.undefined(s), []).get()?
+            assert result.int32_value(s) == .Some(1)
+        }?
+    }
+}
+
+test "json" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let value = v8.json_parse(s, v8.String.new(s, r#"{"a": 1, "b": 2}"#)).get()?
+            let text = v8.json_stringify(s, value).get()?
+            assert v8.String.to_str_lossy(text, s) == r#"{"a":1,"b":2}"#
+        }?
+    }
+}

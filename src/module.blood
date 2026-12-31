@@ -1,0 +1,148 @@
+/// ECMAScript modules.
+namespace v8
+
+/// The state of a module. It only moves forward, except that a failed link resets it.
+@derive(Copy, Eq, Show)
+pub enum ModuleStatus { Uninstantiated, Instantiating, Instantiated, Evaluating, Evaluated, Errored }
+
+/// A position in a source text. Lines and columns start at 0.
+@repr(C)
+@derive(Copy, Eq, Show)
+pub struct Location { line_number: i32, column_number: i32 }
+
+/// Which phase of an import a request is for.
+@derive(Copy, Eq, Show)
+pub enum ModuleImportPhase { Source, Defer, Evaluation }
+
+/// Compiles a module. `resource_name` appears in stack traces.
+pub fn compile_module<N: v8.IsValue>(
+    s: v8.Scope<v8.InContext>,
+    source: v8.Local<v8.String>,
+    resource_name: v8.Local<N>,
+) -> Option<v8.Local<v8.Module>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.bv8_module_compile(s.isolate, source.raw, resource_name.raw, 0, 0))
+}
+
+/// Makes a module whose exports `steps` sets. Write the body of `steps` with
+/// `v8.synthetic_module_scope`.
+pub fn Module.create_synthetic_module<C>(
+    s: v8.Scope<C>,
+    name: v8.Local<v8.String>,
+    export_names: [v8.Local<v8.String>],
+    steps: std.ffi.CFn<fn(v8.Raw, v8.Raw) -> Option<v8.Raw>>,
+) -> v8.Local<v8.Module> needs { v8.Sys } {
+    let names = raws(export_names)
+    wrap(s, v8.Sys.module_create_synthetic_module(s.isolate, name.raw, names.len(), names, steps))
+}
+
+pub fn Module.set_synthetic_module_export<C, V: v8.IsValue>(
+    m: v8.Local<v8.Module>,
+    s: v8.Scope<C>,
+    name: v8.Local<v8.String>,
+    value: v8.Local<V>,
+) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.module_set_synthetic_module_export(m.raw, s.isolate, name.raw, value.raw))
+}
+
+pub fn Module.get_status(m: v8.Local<v8.Module>) -> v8.ModuleStatus needs { v8.Sys } {
+    match v8.Sys.module_get_status(m.raw) {
+        0 => .Uninstantiated
+        1 => .Instantiating
+        2 => .Instantiated
+        3 => .Evaluating
+        4 => .Evaluated
+        _ => .Errored
+    }
+}
+
+/// Why the module is `Errored`, or `.None` in any other state.
+pub fn Module.get_exception<C>(m: v8.Local<v8.Module>, s: v8.Scope<C>) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
+    if v8.Module.get_status(m) != .Errored { return .None }
+    .Some(wrap(s, v8.Sys.module_get_exception(m.raw)))
+}
+
+/// The imports of the module, each a `ModuleRequest`.
+pub fn Module.get_module_requests<C>(m: v8.Local<v8.Module>, s: v8.Scope<C>) -> v8.Local<v8.FixedArray> needs { v8.Sys } {
+    wrap(s, v8.Sys.module_get_module_requests(m.raw))
+}
+
+pub fn Module.source_offset_to_location(m: v8.Local<v8.Module>, offset: i32) -> v8.Location needs { v8.Sys } {
+    let out = v8.Location { line_number: 0, column_number: 0 }
+    v8.Sys.module_source_offset_to_location(m.raw, offset, mut out)
+    out
+}
+
+/// The object with the exports. Traps if the module is not linked yet.
+pub fn Module.get_module_namespace<C>(m: v8.Local<v8.Module>, s: v8.Scope<C>) -> v8.Local<v8.Object> needs { v8.Sys } {
+    assert v8.Module.is_linked(m)
+    wrap(s, v8.Sys.module_get_module_namespace(m.raw))
+}
+
+pub fn Module.get_identity_hash(m: v8.Local<v8.Module>) -> i32 needs { v8.Sys } {
+    v8.Sys.module_get_identity_hash(m.raw)
+}
+
+/// The script ID, or `.None` for a synthetic module.
+pub fn Module.script_id(m: v8.Local<v8.Module>) -> Option<i32> needs { v8.Sys } {
+    if !v8.Module.is_source_text_module(m) { return .None }
+    .Some(v8.Sys.module_script_id(m.raw))
+}
+
+/// Links the module and its imports. Write the body of `resolve` with `v8.resolve_module_scope`.
+///
+/// `.None` means that `resolve` or V8 threw an exception.
+pub fn Module.instantiate_module(
+    m: v8.Local<v8.Module>,
+    s: v8.Scope<v8.InContext>,
+    resolve: std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>,
+) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.bv8_module_instantiate(m.raw, here(s), resolve))
+}
+
+/// Runs the module and its imports. The result is a promise. Traps if the module is not linked yet.
+pub fn Module.evaluate(m: v8.Local<v8.Module>, s: v8.Scope<v8.InContext>) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
+    assert v8.Module.is_linked(m)
+    wrap_option(s, v8.Sys.module_evaluate(m.raw, here(s)))
+}
+
+/// Whether the module or an import uses top-level `await`. Traps if the module is not linked yet.
+pub fn Module.is_graph_async(m: v8.Local<v8.Module>) -> bool needs { v8.Sys } {
+    assert v8.Module.is_linked(m)
+    v8.Sys.module_is_graph_async(m.raw)
+}
+
+pub fn Module.is_source_text_module(m: v8.Local<v8.Module>) -> bool needs { v8.Sys } {
+    v8.Sys.module_is_source_text_module(m.raw)
+}
+
+pub fn Module.is_synthetic_module(m: v8.Local<v8.Module>) -> bool needs { v8.Sys } {
+    v8.Sys.module_is_synthetic_module(m.raw)
+}
+
+pub fn ModuleRequest.get_specifier<C>(r: v8.Local<v8.ModuleRequest>, s: v8.Scope<C>) -> v8.Local<v8.String> needs { v8.Sys } {
+    wrap(s, v8.Sys.module_request_get_specifier(r.raw))
+}
+
+pub fn ModuleRequest.get_phase(r: v8.Local<v8.ModuleRequest>) -> v8.ModuleImportPhase needs { v8.Sys } {
+    match v8.Sys.module_request_get_phase(r.raw) {
+        0 => .Source
+        1 => .Defer
+        _ => .Evaluation
+    }
+}
+
+/// Where the specifier is, for `Module.source_offset_to_location`.
+pub fn ModuleRequest.get_source_offset(r: v8.Local<v8.ModuleRequest>) -> i32 needs { v8.Sys } {
+    v8.Sys.module_request_get_source_offset(r.raw)
+}
+
+pub fn ModuleRequest.get_import_attributes<C>(r: v8.Local<v8.ModuleRequest>, s: v8.Scope<C>) -> v8.Local<v8.FixedArray> needs { v8.Sys } {
+    wrap(s, v8.Sys.module_request_get_import_attributes(r.raw))
+}
+
+priv fn Module.is_linked(m: v8.Local<v8.Module>) -> bool needs { v8.Sys } {
+    match v8.Module.get_status(m) {
+        .Uninstantiated | .Instantiating => false
+        _ => true
+    }
+}

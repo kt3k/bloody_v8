@@ -1,0 +1,438 @@
+// Ported from rusty_v8's tests/test_api.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+test "equality" {
+    provide { v8.Sys } {
+        with_context { s =>
+            assert v8.String.new(s, "a").strict_equals(v8.String.new(s, "a"))
+            assert !v8.String.new(s, "a").strict_equals(v8.String.new(s, "b"))
+            assert v8.String.new(s, "a").same_value(v8.String.new(s, "a"))
+            assert !v8.String.new(s, "a").same_value(v8.String.new(s, "b"))
+        }
+    }
+}
+
+test "equality_edge_cases" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let pos_zero = eval(s, "0").get()?
+            let neg_zero = eval(s, "-0").get()?
+            let nan = eval(s, "NaN").get()?
+
+            assert pos_zero.same_value(pos_zero)
+            assert pos_zero.same_value_zero(pos_zero)
+            assert pos_zero.strict_equals(pos_zero)
+            assert pos_zero.get_hash() == pos_zero.get_hash()
+
+            assert neg_zero.same_value(neg_zero)
+            assert neg_zero.same_value_zero(neg_zero)
+            assert neg_zero.strict_equals(neg_zero)
+            assert neg_zero.get_hash() == neg_zero.get_hash()
+
+            assert !pos_zero.same_value(neg_zero)
+            assert pos_zero.same_value_zero(neg_zero)
+            assert pos_zero.strict_equals(neg_zero)
+            assert pos_zero.get_hash() == neg_zero.get_hash()
+
+            assert !neg_zero.same_value(pos_zero)
+            assert neg_zero.same_value_zero(pos_zero)
+            assert neg_zero.strict_equals(pos_zero)
+            assert neg_zero.get_hash() == pos_zero.get_hash()
+
+            assert nan.same_value(nan)
+            assert nan.same_value_zero(nan)
+            assert !nan.strict_equals(nan)
+            assert nan.get_hash() == nan.get_hash()
+
+            assert !nan.same_value(pos_zero)
+            assert !nan.same_value_zero(pos_zero)
+            assert !nan.strict_equals(pos_zero)
+
+            assert !neg_zero.same_value(nan)
+            assert !neg_zero.same_value_zero(nan)
+            assert !neg_zero.strict_equals(nan)
+        }?
+    }
+}
+
+// The parts about Rust hash maps have no counterpart here.
+test "get_hash" {
+    provide { v8.Sys } {
+        with_context { s =>
+            for code in ["undefined", "null", "false", "true", "0", "123", "12345e67", "1234567890123456789012345678901234567890n", "NaN", "-Infinity", "''", "'hello metaverse!'", "Symbol.isConcatSpreadable"] {
+                assert eval(s, code).get()?.get_hash() == eval(s, code).get()?.get_hash()
+            }
+            for code in ["[1, 2, 3]", "({ a: 1 })", "Object.create(null)", "new Map()", "(foo => foo)", "(class Custom {})"] {
+                let object = v8.Object.try_from(eval(s, code).get()?).get()?
+                assert object.get_hash() == object.get_identity_hash().to_u32()
+            }
+        }?
+    }
+}
+
+test "typeof_checker" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let type_of = eval(s, "").get()?.type_of(s)
+            let type_of_2 = eval(s, "").get()?.type_of(s)
+            assert type_of.same_value_zero(type_of_2)
+            let type_of_3 = eval(s, "1").get()?.type_of(s)
+            assert !type_of_2.same_value_zero(type_of_3)
+            assert v8.String.to_str_lossy(type_of_3, s) == "number"
+        }?
+    }
+}
+
+test "value_checker" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let value = eval(s, "undefined").get()?
+            assert value.is_undefined()
+            assert value.is_null_or_undefined()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Primitive.try_from(value).get()?)
+            assert value.same_value_zero(v8.undefined(s))
+            assert !value.same_value_zero(v8.null(s))
+            assert !value.same_value_zero(v8.Boolean.new(s, false))
+            assert !value.same_value_zero(v8.Integer.new(s, 0))
+
+            let value = eval(s, "null").get()?
+            assert value.is_null()
+            assert value.is_null_or_undefined()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Primitive.try_from(value).get()?)
+            assert value.same_value_zero(v8.null(s))
+            assert !value.same_value_zero(v8.undefined(s))
+            assert !value.same_value_zero(v8.Boolean.new(s, false))
+            assert !value.same_value_zero(v8.Integer.new(s, 0))
+            assert !value.boolean_value(s)
+
+            let value = eval(s, "true").get()?
+            assert value.is_boolean()
+            assert value.is_true()
+            assert !value.is_false()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Boolean.try_from(value).get()?)
+            assert value.same_value_zero(v8.Boolean.new(s, true))
+            assert !value.same_value_zero(v8.Boolean.new(s, false))
+            assert value.boolean_value(s)
+
+            let value = eval(s, "false").get()?
+            assert value.is_boolean()
+            assert !value.is_true()
+            assert value.is_false()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Boolean.try_from(value).get()?)
+            assert value.same_value_zero(v8.Boolean.new(s, false))
+            assert !value.same_value_zero(v8.Boolean.new(s, true))
+            assert !value.same_value_zero(v8.null(s))
+            assert !value.same_value_zero(v8.undefined(s))
+            assert !value.same_value_zero(v8.Integer.new(s, 0))
+            assert !value.boolean_value(s)
+
+            let value = eval(s, "Symbol()").get()?
+            assert value.is_symbol()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Symbol.try_from(value).get()?)
+            assert v8.Name.try_from(value) is .Some(_)
+            assert !value.same_value_zero(eval(s, "Symbol()").get()?)
+
+            let value = eval(s, "() => 0").get()?
+            assert value.is_function()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Function.try_from(value).get()?)
+            assert !value.same_value_zero(eval(s, "() => 0").get()?)
+
+            let value = eval(s, "async () => 0").get()?
+            assert value.is_async_function()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Function.try_from(value).get()?)
+            assert !value.same_value_zero(v8.Object.new(s))
+
+            let value = eval(s, "[]").get()?
+            assert value.is_array()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Array.try_from(value).get()?)
+            assert !value.same_value_zero(v8.Array.new(s, 0))
+
+            let value = eval(s, "9007199254740995n").get()?
+            assert value.is_big_int()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.BigInt.try_from(value).get()?)
+            assert value.same_value_zero(eval(s, "1801439850948199n * 5n").get()?)
+            assert !value.same_value_zero(eval(s, "1801439850948199 * 5").get()?)
+            assert v8.String.to_str_lossy(value.to_detail_string(s).get()?, s) == "9007199254740995"
+
+            let value = eval(s, "123").get()?
+            assert value.is_number()
+            assert value.is_int32()
+            assert value.is_uint32()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Number.try_from(value).get()?)
+            assert value.same_value_zero(v8.Integer.new(s, 123))
+            assert value.same_value_zero(v8.Number.new(s, 123.0))
+            assert !value.same_value_zero(value.to_string(s).get()?)
+            assert v8.Integer.value(value.to_integer(s).get()?) == 123
+            assert value.integer_value(s) == .Some(123)
+            assert value.uint32_value(s) == .Some(123)
+            assert value.int32_value(s) == .Some(123)
+
+            let value = eval(s, "12.3").get()?
+            assert value.is_number()
+            assert !value.is_int32()
+            assert !value.is_uint32()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Number.try_from(value).get()?)
+            assert value.same_value_zero(v8.Number.new(s, 12.3))
+            assert !value.same_value_zero(value.to_integer(s).get()?)
+            assert value.number_value(s) == .Some(12.3)
+
+            let value = eval(s, "-123").get()?
+            assert value.is_number()
+            assert value.is_int32()
+            assert !value.is_uint32()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Int32.try_from(value).get()?)
+            assert value.same_value_zero(v8.Integer.new(s, -123))
+            assert value.same_value_zero(v8.Number.new(s, -123.0))
+            assert !value.same_value_zero(v8.String.new(s, "-123"))
+
+            let value = eval(s, "NaN").get()?
+            assert value.is_number()
+            assert !value.is_int32()
+            assert !value.is_uint32()
+            assert !value.strict_equals(value)
+            assert value.to_str_lossy(s) == "NaN"
+
+            let value = eval(s, "({})").get()?
+            assert value.is_object()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Object.try_from(value).get()?)
+            assert !value.same_value_zero(v8.Object.new(s))
+
+            let value = eval(s, "new Date()").get()?
+            assert value.is_date()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Date.try_from(value).get()?)
+            assert !value.same_value_zero(eval(s, "new Date()").get()?)
+
+            let value = eval(s, "(function(){return arguments})()").get()?
+            assert value.is_arguments_object()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Object.try_from(value).get()?)
+            assert !value.same_value_zero(v8.Object.new(s))
+
+            let value = eval(s, "new Promise(function(){})").get()?
+            assert value.is_promise()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Promise.try_from(value).get()?)
+            assert !value.same_value_zero(v8.Object.new(s))
+
+            let value = eval(s, "new Map()").get()?
+            assert value.is_map()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Map.try_from(value).get()?)
+            assert !value.same_value_zero(v8.Object.new(s))
+
+            let value = eval(s, "new Set").get()?
+            assert value.is_set()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Set.try_from(value).get()?)
+            assert !value.same_value_zero(v8.Object.new(s))
+
+            let value = eval(s, "new Map().entries()").get()?
+            assert value.is_map_iterator()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Object.try_from(value).get()?)
+            assert !value.same_value_zero(v8.Object.new(s))
+
+            let value = eval(s, "new Set().entries()").get()?
+            assert value.is_set_iterator()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Object.try_from(value).get()?)
+            assert !value.same_value_zero(v8.Object.new(s))
+
+            let value = eval(s, "(function* values() { yield 1; })()").get()?
+            assert value.is_generator_object()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Object.try_from(value).get()?)
+            assert !value.same_value_zero(v8.Object.new(s))
+
+            let value = eval(s, "new WeakMap()").get()?
+            assert value.is_weak_map()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Object.try_from(value).get()?)
+            assert !value.same_value_zero(v8.Object.new(s))
+
+            let value = eval(s, "new WeakSet()").get()?
+            assert value.is_weak_set()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Object.try_from(value).get()?)
+            assert !value.same_value_zero(v8.Object.new(s))
+
+            let value = eval(s, "new ArrayBuffer(8)").get()?
+            assert value.is_array_buffer()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.ArrayBuffer.try_from(value).get()?)
+            assert !value.same_value_zero(v8.Object.new(s))
+
+            let value = eval(s, "new Uint8Array([])").get()?
+            assert value.is_uint8_array()
+            assert value.is_array_buffer_view()
+            assert value.is_typed_array()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Uint8Array.try_from(value).get()?)
+            assert !value.same_value_zero(v8.Object.new(s))
+
+            let value = eval(s, "new DataView(new ArrayBuffer(8))").get()?
+            assert value.is_data_view()
+            assert value.is_array_buffer_view()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.ArrayBufferView.try_from(value).get()?)
+            assert !value.same_value_zero(v8.Object.new(s))
+
+            let value = eval(s, "new Proxy({}, {})").get()?
+            assert value.is_proxy()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Proxy.try_from(value).get()?)
+            assert !value.same_value_zero(v8.Object.new(s))
+
+            let value = eval(s, "/foo/").get()?
+            assert value.is_reg_exp()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.RegExp.try_from(value).get()?)
+            assert !value.same_value_zero(v8.Object.new(s))
+
+            let value = eval(s, "new Error()").get()?
+            assert value.is_native_error()
+            assert value.same_value_zero(value)
+            assert value.same_value_zero(v8.Object.try_from(value).get()?)
+            assert !value.same_value_zero(v8.Object.new(s))
+        }?
+    }
+}
+
+test "try_from_data" {
+    provide { v8.Sys, Callbacks } {
+        with_context { s =>
+            let template = v8.FunctionTemplate.new(s, Callbacks.fortytwo())
+            let d = template.to_data()
+            assert v8.FunctionTemplate.try_from(d) is .Some(_)
+            assert v8.Module.try_from(d) is .None
+            assert v8.ObjectTemplate.try_from(d) is .None
+            assert v8.Private.try_from(d) is .None
+            assert v8.Value.try_from(d) is .None
+
+            let module = v8.compile_module(s, v8.String.new(s, "fail()"), v8.String.new(s, "answer.js")).get()?
+            let d = module.to_data()
+            assert v8.FunctionTemplate.try_from(d) is .None
+            assert v8.Module.try_from(d) is .Some(_)
+            assert v8.ObjectTemplate.try_from(d) is .None
+            assert v8.Private.try_from(d) is .None
+            assert v8.Value.try_from(d) is .None
+
+            let d = v8.ObjectTemplate.new(s).to_data()
+            assert v8.FunctionTemplate.try_from(d) is .None
+            assert v8.Module.try_from(d) is .None
+            assert v8.ObjectTemplate.try_from(d) is .Some(_)
+            assert v8.Private.try_from(d) is .None
+            assert v8.Value.try_from(d) is .None
+
+            let d = v8.Private.new(s, .None).to_data()
+            assert v8.FunctionTemplate.try_from(d) is .None
+            assert v8.Module.try_from(d) is .None
+            assert v8.ObjectTemplate.try_from(d) is .None
+            assert v8.Private.try_from(d) is .Some(_)
+            assert v8.Value.try_from(d) is .None
+
+            let values = [
+                v8.null(s).to_value()
+                v8.undefined(s).to_value()
+                v8.BigInt.new_from_u64(s, 1337).to_value()
+                v8.Boolean.new(s, true).to_value()
+                v8.Function.new(s, Callbacks.fortytwo()).get()?.to_value()
+                v8.Number.new(s, 42.0).to_value()
+                v8.Object.new(s).to_value()
+                v8.Symbol.new(s, .None).to_value()
+                v8.String.new(s, "hello").to_value()
+            ]
+            for d in values {
+                assert v8.FunctionTemplate.try_from(d) is .None
+                assert v8.Module.try_from(d) is .None
+                assert v8.ObjectTemplate.try_from(d) is .None
+                assert v8.Private.try_from(d) is .None
+                assert v8.Value.try_from(d) is .Some(_)
+            }
+        }?
+    }
+}
+
+test "try_from_value" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let value = v8.undefined(s).to_value()
+            assert v8.Primitive.try_from(value) is .Some(_)
+            assert v8.Object.try_from(value) is .None
+            assert v8.Int32.try_from(value) is .None
+
+            let value = v8.Boolean.new(s, true).to_value()
+            let primitive = v8.Primitive.try_from(value).get()?
+            assert v8.Boolean.try_from(value) is .Some(_)
+            assert v8.Boolean.try_from(primitive) is .Some(_)
+            assert v8.String.try_from(value) is .None
+            assert v8.Number.try_from(primitive) is .None
+
+            let value = v8.Number.new(s, -1234.0).to_value()
+            let primitive = v8.Primitive.try_from(value).get()?
+            let number = v8.Number.try_from(primitive).get()?
+            assert v8.Integer.try_from(value) is .Some(_)
+            assert v8.Integer.try_from(primitive) is .Some(_)
+            let integer = v8.Integer.try_from(number).get()?
+            assert v8.Int32.try_from(value) is .Some(_)
+            assert v8.Int32.try_from(primitive) is .Some(_)
+            assert v8.Int32.try_from(integer) is .Some(_)
+            assert v8.Int32.try_from(number) is .Some(_)
+            assert v8.String.try_from(value) is .None
+            assert v8.Boolean.try_from(primitive) is .None
+            assert v8.Uint32.try_from(integer) is .None
+
+            let value = eval(s, "(() => {})").get()?
+            let object = v8.Object.try_from(value).get()?
+            assert v8.Function.try_from(value) is .Some(_)
+            assert v8.Function.try_from(object) is .Some(_)
+            assert v8.Primitive.try_from(value) is .None
+            assert v8.BigInt.try_from(value) is .None
+            assert v8.NumberObject.try_from(value) is .None
+            assert v8.NumberObject.try_from(object) is .None
+            assert v8.Set.try_from(value) is .None
+            assert v8.Set.try_from(object) is .None
+        }?
+    }
+}
+
+test "is_weak_ref" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let weak_ref = eval(s, "new WeakRef({})").get()?
+            assert weak_ref.is_weak_ref()
+            assert !weak_ref.is_wasm_null()
+            assert !eval(s, "new WeakMap()").get()?.is_weak_ref()
+            let object = eval(s, "({})").get()?
+            assert !object.is_weak_ref()
+            assert !object.is_wasm_null()
+        }?
+    }
+}
+
+test "instance_of" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let name = v8.String.new(s, "Array")
+            let constructor = v8.Context.global(s.get_current_context(), s).get(s, name).get()?
+            let constructor = v8.Object.try_from(constructor).get()?
+            let array = v8.Array.new_with_elements(s, [])
+            assert array.instance_of(s, constructor) == .Some(true)
+        }?
+    }
+}
