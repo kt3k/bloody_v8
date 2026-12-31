@@ -1,0 +1,11 @@
+// Ported from rusty_v8's tests/compile_fail/try_catch_exception_lifetime.rs.
+// Copyright 2019-2026 the Deno authors. All rights reserved. MIT license.
+// expect: view_escapes
+namespace compile_fail
+
+pub fn case(mut s: v8.Scope<v8.InContext>) needs { v8.Sys } fails { NotFound } {
+    let exception = s.nested { s =>
+        s.try_catch { s, tc => tc.exception(s).get()? }?
+    }?
+    assert exception.is_object()
+}

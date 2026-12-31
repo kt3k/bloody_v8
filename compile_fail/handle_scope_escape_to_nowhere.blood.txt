@@ -1,0 +1,8 @@
+// Ported from rusty_v8's tests/compile_fail/handle_scope_escape_to_nowhere.rs.
+// Copyright 2019-2026 the Deno authors. All rights reserved. MIT license.
+// expect: dot_call
+namespace compile_fail
+
+pub fn case(mut isolate: v8.Isolate) needs { v8.Sys } {
+    let _local: Option<v8.Local<v8.Integer>> = isolate.escapable { s, out => out.set(v8.Integer.new(s, 42)) }
+}

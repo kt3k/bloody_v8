@@ -106,9 +106,11 @@ pub fn Local.as_object<T: v8.IsObject>(l: v8.Local<T>) -> v8.Local<v8.Object> {
 }
 
 /// Binds a new V8 handle to the scope that is open. Every operation that makes a V8 handle takes
-/// the scope as an argument, because V8 always allocates in the innermost one. `Scope.nested`
-/// borrows the outer scope mutably, so the compiler refuses to pass an outer scope here meanwhile.
+/// the scope as an argument, because V8 always allocates in the innermost one. A handle that was
+/// bound to an outer scope would outlive its slot. This reads `s.open`, which every function that
+/// opens a scope writes, so the compiler refuses to pass an outer scope here meanwhile.
 priv fn wrap<T, C>(s: v8.Scope<C>, raw: v8.Raw) -> v8.Local<T> {
+    assert s.open == 0
     v8.Local<T> { raw, scope: s.anchor }
 }
 

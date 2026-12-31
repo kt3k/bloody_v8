@@ -1,0 +1,9 @@
+// Ported from rusty_v8's tests/compile_fail/local_outlive_handle_scope.rs.
+// Copyright 2019-2026 the Deno authors. All rights reserved. MIT license.
+// expect: view_escapes
+namespace compile_fail
+
+pub fn case(mut s: v8.Scope<v8.NoContext>) needs { v8.Sys } {
+    let local = s.nested { s => v8.Integer.new(s, 123) }
+    assert local.is_int32()
+}

@@ -1,0 +1,7 @@
+// expect: linear_not_consumed view_escapes
+namespace compile_fail
+
+pub fn case(mut isolate: v8.Isolate) needs { v8.Sys } {
+    let scope = isolate.scope { s => s }
+    let _ = v8.Integer.new(scope, 1)
+}

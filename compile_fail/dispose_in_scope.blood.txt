@@ -1,0 +1,6 @@
+// expect: closure
+namespace compile_fail
+
+pub fn case(move isolate: v8.Isolate) needs { v8.Sys } {
+    isolate.scope { _s => v8.Isolate.dispose(move isolate) }
+}

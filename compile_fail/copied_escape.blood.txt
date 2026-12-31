@@ -1,0 +1,9 @@
+// expect: mut_place_empty
+namespace compile_fail
+
+pub fn case(mut s: v8.Scope<v8.NoContext>) needs { v8.Sys } {
+    let _local: Option<v8.Local<v8.Integer>> = s.escapable { s, out =>
+        let kept = out
+        kept.set(v8.Integer.new(s, 1))
+    }
+}

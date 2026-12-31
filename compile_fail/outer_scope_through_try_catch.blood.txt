@@ -1,0 +1,9 @@
+// expect: call_aliases
+namespace compile_fail
+
+pub fn case(mut s: v8.Scope<v8.InContext>) needs { v8.Sys } {
+    let local = s.try_catch { inner, _tc =>
+        inner.nested { _innermost => v8.Object.new(s) }
+    }
+    assert local.is_object()
+}

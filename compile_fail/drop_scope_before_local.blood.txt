@@ -1,0 +1,9 @@
+// Ported from rusty_v8's tests/compile_fail/drop_scope_before_local.rs.
+// Copyright 2019-2026 the Deno authors. All rights reserved. MIT license.
+// expect: view_escapes
+namespace compile_fail
+
+pub fn case(mut isolate: v8.Isolate) -> bool needs { v8.Sys } {
+    let local = isolate.scope { s => v8.Integer.new(s, 123) }
+    local.is_int32()
+}

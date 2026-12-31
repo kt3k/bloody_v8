@@ -1,0 +1,11 @@
+// Ported from rusty_v8's tests/compile_fail/handle_scope_lifetime_2.rs.
+// Copyright 2019-2026 the Deno authors. All rights reserved. MIT license.
+// expect: call_aliases
+namespace compile_fail
+
+pub fn case(mut s: v8.Scope<v8.NoContext>) needs { v8.Sys } {
+    s.nested { inner =>
+        let _local1 = v8.Integer.new(s, 123)
+        let _local2 = v8.Integer.new(inner, 123)
+    }
+}

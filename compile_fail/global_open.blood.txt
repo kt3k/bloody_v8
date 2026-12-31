@@ -1,0 +1,8 @@
+// Ported from rusty_v8's tests/compile_fail/global_open.rs.
+// Copyright 2019-2026 the Deno authors. All rights reserved. MIT license.
+// expect: type_mismatch
+namespace compile_fail
+
+pub fn case(global: v8.Global<v8.String>) -> i32 needs { v8.Sys } {
+    v8.String.length(global)
+}

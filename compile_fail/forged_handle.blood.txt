@@ -1,0 +1,6 @@
+// expect: privacy_violation
+namespace compile_fail
+
+pub fn case(mut s: v8.Scope<v8.NoContext>) needs { v8.Sys } {
+    let _local = v8.Local<v8.Integer> { raw: v8.Integer.new(s, 1).raw, scope: s.anchor }
+}

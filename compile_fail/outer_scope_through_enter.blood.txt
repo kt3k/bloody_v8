@@ -1,0 +1,9 @@
+// expect: call_aliases
+namespace compile_fail
+
+pub fn case(mut s: v8.Scope<v8.NoContext>, context: v8.Local<v8.Context>) needs { v8.Sys } {
+    let local = s.enter(context) { inner =>
+        inner.nested { _innermost => v8.Integer.new(s, 1) }
+    }
+    assert local.is_int32()
+}

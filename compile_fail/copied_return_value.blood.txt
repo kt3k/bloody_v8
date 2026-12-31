@@ -1,0 +1,9 @@
+// expect: mut_place_empty
+namespace compile_fail
+
+pub fn case(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { _s, _args, rv =>
+        let kept = rv
+        kept.set_bool(true)
+    }
+}

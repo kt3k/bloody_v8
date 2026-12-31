@@ -1,0 +1,8 @@
+// expect: call_aliases
+namespace compile_fail
+
+pub fn case(mut isolate: v8.Isolate) needs { v8.Sys } {
+    isolate.scope { _s =>
+        isolate.scope { _s => {} }
+    }
+}

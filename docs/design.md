@@ -2,8 +2,8 @@
 
 bloody-v8 gives Blood programs the V8 C++ API, with an API shape close to rusty_v8.
 
-Status: proposal. Statements marked **[verified]** were tested in a throwaway spike with Blood
-0.0.28 and the rusty_v8 158.1.0 release archive on Linux x86-64. The rest is still to be tested.
+Status: the core and most of the embedding API work on Linux x86-64, with Blood 0.0.28 and
+rusty_v8 158.1.0. Statements marked **[verified]** were tested there. The rest is still a plan.
 
 ## Goals
 
@@ -18,11 +18,11 @@ Out of scope at first: Windows, the inspector, cppgc, fast API calls, CRDTP and 
 
 | Layer | Contents |
 |---|---|
-| `v8` | Safe public API: `Isolate`, `HandleScope`, `Local<T>`, `Global<T>`, `Context`, ... |
+| `v8` | Safe public API: `Isolate`, `Scope`, `Local<T>`, `Global<T>`, `Context`, ... |
 | `v8.Sys` | `extern service` declarations for the C ABI |
-| `shim.c` | Small adapters where Blood cannot call the C ABI directly, and stubs for unused hooks |
+| `shim.c`, `stubs.c` | Small adapters where Blood cannot call the C ABI directly, and stubs for unused hooks |
 | `librusty_v8.a` | V8 and rusty_v8's `binding.cc` |
-| `libtemporal_capi.a` | Temporal implementation that V8 calls |
+| `libbloody_v8_temporal.a` | Temporal implementation that V8 calls |
 
 ### Reuse rusty_v8's C ABI
 
@@ -32,15 +32,15 @@ C++ binding layer. This saves the most work, and each release can track one rust
 
 The archive is not self-contained. It expects these symbols from the Rust side:
 
-- **`temporal_rs_*` (258 symbols).** They come from the `temporal_capi` crate. The spike used
-  aborting stubs, which is not acceptable in a release: using `Temporal` in JavaScript would kill
-  the process. We build the crate as a static library, at the version in rusty_v8's `Cargo.lock`.
+- **`temporal_rs_*` (258 symbols).** They come from the `temporal_capi` crate. `native/temporal`
+  builds it as a static library, at the version in rusty_v8's `Cargo.lock`. **[verified]**
 - **About 50 callback hooks** for the inspector, serializer delegates, custom platforms, cppgc and
-  CRDTP. They start as aborting stubs. Each one is replaced by a Blood `@c_fn` when its feature is
+  CRDTP. They are aborting stubs. Each one is replaced by a Blood `@c_fn` when its feature is
   added. No public API may reach a stub.
 
 The risk is that this ABI is internal to rusty_v8 and changes without notice. We pin an exact
-version, and CI compares the declared symbols with the archive. If this becomes a burden, we fork
+version, and `tools/gen-sys.py` derives `v8.Sys` from the C++ definitions of that version, so CI
+notices a changed signature. If this becomes a burden, we fork
 `binding.cc`.
 
 ### Distribution
@@ -49,11 +49,11 @@ Blood has no equivalent of `build.rs`, so V8 cannot be built during `blood build
 archives are the only practical default. Blood's `Ffi.archives` downloads them by URL and SHA-256.
 
 It accepts only `.tar.gz` and `.zip`, while rusty_v8 publishes `.a.gz`. Our release workflow
-therefore repackages the archive with `libtemporal_capi.a` and the license files, and uploads it to
+therefore repackages the archive with `libbloody_v8_temporal.a` and the license files, and uploads it to
 this repository's GitHub Releases.
 
 Downloads need those releases to be public. The repository is private for now and will be made
-public later. Until then, development and CI fetch the archive with a script into a git-ignored
+public later. Until then, development and CI fetch the archive with `tools/fetch-v8.sh` into a git-ignored
 `lib/` directory and link it through `lib_dirs`. Switching to `Ffi.archives` is a manifest change
 and must happen before the first release.
 
@@ -74,36 +74,51 @@ pub struct Local<T> { priv raw: Raw, priv scope: view Anchor }
 Scopes are entered through a closure, which guarantees that they close in order:
 
 ```blood
-iso.scope { s =>
-    let a = s.string("outer")
-    s.nested { n => n.text(a) }
+isolate.scope { s =>
+    let a = v8.String.new(s, "outer")
+    s.nested { s => v8.String.length(a) }
 }
 ```
 
-The scope has two separate fields: `anchor`, which handles borrow, and `open`, which `nested`
-writes and handle creation reads. Blood's `mut` conflicts apply only to the places a callee
-changes, so the checker enforces these rules. **[verified]**
+`Scope` has two fields that exist for the checker:
 
-| Case | Result |
+- `anchor` is a view of a local variable in the function that opened the handle scope. Each `Local`
+  copies that view, so it cannot outlive the scope, but it does not borrow the `Scope` itself.
+- `open` counts the inner scopes that are open. Opening one writes it, and making a handle reads it.
+  Blood's `mut` conflicts apply only to the places a callee changes, so without this write the
+  compiler lets a closure allocate through an outer scope. The handle would then live in the inner
+  handle scope but have the lifetime of the outer one.
+
+`Scope`, `TryCatch`, `Escape` and `ReturnValue` are `linear`. Blood copies a plain struct of such
+fields on `let kept = s`, and the copy escapes both rules.
+
+| Case **[verified]** | Result |
 |---|---|
 | Use an outer `Local` inside a nested scope, and again after it | accepted |
 | Return a `Local` from its scope, or store it in an outer variable | `view_escapes` |
-| Create a handle through the outer scope while a nested one is open | `call_aliases` |
+| Create a handle through the outer scope while an inner one is open | `call_aliases` |
 | Open a second root scope on an isolate that is in use | `call_aliases` |
-| Forget to dispose of an `Isolate` (`linear`) | `linear_not_consumed` |
+| Keep a copy of a `Scope`, `TryCatch`, `Escape` or `ReturnValue` | refused, with different codes |
+| Forget to dispose of an `Isolate` or reset a `Global` (`linear`) | `linear_not_consumed` |
 
-Functions that return a `Local` must not write `from { s }`. That borrows the whole scope and
-rejects the first case. Leave `from` out so that Blood infers the `anchor` field.
+V8 allocates in the innermost handle scope, so every operation that makes a handle takes the scope
+as an argument, even where rusty_v8 needs none.
 
-Blood's ownership checker has known gaps, so each rule needs a compile-fail test in CI.
+`enter` and `try_catch` do not open a handle scope, as in rusty_v8. Even so, Blood refuses to return
+a `Local` from their closures. Wrap them in `escapable` and use `Escape.set`.
+
+Blood's ownership checker has known gaps, so each rule has a program in `compile_fail/`, and CI
+checks that the compiler refuses it for the expected reason.
 
 ### Other types
 
-- **Type hierarchy:** marker traits such as `IsValue`, with explicit `l.upcast()`. Blood has no
-  `Deref`, so there are no implicit conversions. **[verified]**
-- **`Global<T>`:** a `linear` struct that must be reset explicitly.
+- **Type hierarchy:** marker traits such as `IsValue`. Operations of `Value` and `Object` are generic
+  methods of `Local<T>`, so they need no conversion. Operations of one class are functions such as
+  `v8.Map.size`, because all methods of `Local` share one set of names. **[verified]**
+- **`Global<T>`:** a `linear` struct that must be reset explicitly, before or after its isolate is
+  disposed. **[verified]**
 - **Failures:** operations that can throw return `Option`, as in rusty_v8. `TryCatch` is a closure
-  scope. V8 keeps its address, so its storage must not move; test this before settling the API.
+  scope. V8 keeps its address, so the shim allocates it on the heap. **[verified]**
 - **Raw memory:** no `std.Unsafe`. Blood forbids it in downloaded packages. Pointer reads go
   through the shim or slices.
 
@@ -114,25 +129,28 @@ available through an `extern service` operation. JavaScript calling Blood this w
 **[verified]**
 
 This costs users more than rusty_v8 does: every callback needs an exported C name, an `ffi` block in
-the user's package and a symbol declaration. An alternative is one `@c_fn` dispatcher in this
-package with an integer ID passed as function data, and a user-supplied `match` on it. Prototype
-both from a separate consumer package before choosing.
+the user's package and a symbol declaration. It works from a separate package, as `examples/hello`
+shows. **[verified]** An alternative is one `@c_fn` dispatcher in this package with an integer ID
+passed as function data, and a user-supplied `match` on it.
+
+`FunctionCallbackInfo` is a plain value that is valid only during the call. The compiler does not
+stop a callback from storing it, so `v8.callback_scope` relies on the caller here.
 
 A Blood trap inside a callback ends the process, as a panic does in rusty_v8. **[verified]**
 
 ## Milestones
 
-1. **Foundation.** Release workflow, `libtemporal_capi.a`, package manifest, CI on three targets,
-   and a hello-world program that links the fetched archive.
-2. **Core.** Platform, `Isolate`, scopes, `Local`, `Global`, `Context`, `Script`, `TryCatch`,
-   primitives and strings, with compile-fail tests for every scope rule.
-3. **Embedding.** `Object`, `Array`, `Function`, templates, callbacks, `External`, `Promise`,
-   microtasks and `ArrayBuffer`.
-4. **Runtime features.** ES modules, dynamic import, snapshots, code cache, serializers and Wasm.
+1. **Foundation.** Done on Linux x86-64. Still to do: a release workflow, Linux arm64 and macOS.
+2. **Core.** Done: platform, `Isolate`, scopes, `Local`, `Global`, `Context`, `Script`, `TryCatch`,
+   primitives and strings, with compile-fail tests for the scope rules.
+3. **Embedding.** Done: `Object`, `Array`, `Function`, templates, callbacks, `Promise`, microtasks
+   and `ArrayBuffer`. Still to do: `External`, accessors, interceptors, backing stores and weak
+   handles.
+4. **Runtime features.** Done: ES modules and synthetic modules. Still to do: dynamic import,
+   snapshots, code cache, serializers and Wasm.
 5. **Tooling.** Inspector, custom platforms, cppgc and fast API calls, as needed.
 
-From milestone 3, port the matching parts of rusty_v8's `tests/test_api.rs`. Write `v8.Sys` by hand
-for milestone 2, then generate it from rusty_v8's Rust declarations if the volume justifies it.
+Each feature brings the matching tests from rusty_v8's `tests/test_api.rs`, under the same names.
 
 ## Versioning
 
@@ -141,7 +159,7 @@ pre-alpha and makes breaking changes, so upgrade Blood and V8 in separate change
 
 ## Open questions
 
-- Which callback design do consumer packages find usable?
+- Is one exported C function for each callback acceptable, or is the dispatcher worth it?
 - Does `needs { v8.Sys }` in every user function signature need a friendlier wrapper service?
 - How do `Isolate` and scopes interact with Blood's structured concurrency? V8 isolates are
   single-threaded, and Blood tasks may move between threads.

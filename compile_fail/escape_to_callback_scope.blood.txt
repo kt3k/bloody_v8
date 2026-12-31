@@ -1,0 +1,8 @@
+// expect: view_escapes
+namespace compile_fail
+
+pub fn case(info: v8.FunctionCallbackInfo) -> bool needs { v8.Sys } {
+    let kept: Option<v8.Local<v8.Value>> = .None
+    v8.callback_scope(info) { _s, args, _rv => kept = .Some(args.get(0)) }
+    kept is .Some(_)
+}

@@ -1,0 +1,12 @@
+// Ported from rusty_v8's tests/compile_fail/handle_scope_escape_lifetime.rs.
+// Copyright 2019-2026 the Deno authors. All rights reserved. MIT license.
+// expect: view_escapes
+namespace compile_fail
+
+pub fn case(mut s: v8.Scope<v8.NoContext>) needs { v8.Sys } fails { NotFound } {
+    let local = s.nested { s =>
+        let escaped: Option<v8.Local<v8.Integer>> = s.escapable { s, out => out.set(v8.Integer.new(s, 42)) }
+        escaped.get()?
+    }?
+    assert local.is_int32()
+}

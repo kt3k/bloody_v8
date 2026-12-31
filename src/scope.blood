@@ -11,21 +11,39 @@ pub struct NoContext { priv marker: u8 }
 /// Marks a `Scope` with an entered context. It can also make objects and run scripts.
 pub struct InContext { priv marker: u8 }
 
+// The types that a scope function lends to its body are `linear`. A plain struct of these fields
+// would be copied by `let kept = s`, and the copy could be used after the scope closes.
+
 /// Access to an isolate with an open handle scope. New local handles belong to this scope.
-pub struct Scope<C> {
+pub linear struct Scope<C> {
     priv isolate: v8.IsolatePtr
     /// The entered context. Only `Scope<InContext>` has one; elsewhere this is NULL.
     priv context: v8.Raw
     priv anchor: view v8.Anchor
+    /// How many inner scopes are open. Opening one writes this and making a handle reads it. That
+    /// is what makes the compiler refuse to use a scope while an inner one is open.
+    priv open: u32
 }
 
 /// Where the body of `Scope.escapable` or a callback leaves the handle that it returns.
 ///
 /// It owns a handle in the outer scope, and `Escape.set` stores the object there.
-pub struct Escape<T> { priv slot: v8.Raw, priv filled: bool }
+pub linear struct Escape<T> { priv slot: v8.Raw, priv filled: bool }
 
 /// An open `v8::TryCatch`.
-pub struct TryCatch { priv ptr: v8.TryCatchPtr }
+pub linear struct TryCatch { priv ptr: v8.TryCatchPtr }
+
+priv fn Scope.end<C>(move s: v8.Scope<C>) {
+    let v8.Scope { .. } = move s
+}
+
+priv fn Escape.end<T>(move out: v8.Escape<T>) {
+    let v8.Escape { .. } = move out
+}
+
+priv fn TryCatch.end(move tc: v8.TryCatch) {
+    let v8.TryCatch { .. } = move tc
+}
 
 /// Enters the isolate and opens a handle scope.
 pub fn Isolate.scope<R: ?Discard>(mut isolate: v8.Isolate, body: (mut v8.Scope<v8.NoContext>) -> R fails E) -> R needs { v8.Sys } fails E {
@@ -35,17 +53,21 @@ pub fn Isolate.scope<R: ?Discard>(mut isolate: v8.Isolate, body: (mut v8.Scope<v
     v8.Sys.handle_scope_construct(mut buffer, isolate.ptr)
     defer v8.Sys.handle_scope_destruct(mut buffer)
     let anchor = v8.Anchor { marker: 0 }
-    let s = v8.Scope<v8.NoContext> { isolate: isolate.ptr, context: v8.Raw { raw: 0 }, anchor }
+    let s = v8.Scope<v8.NoContext> { isolate: isolate.ptr, context: v8.Raw { raw: 0 }, anchor, open: 0 }
+    defer Scope.end(move s)
     body(mut s)?
 }
 
 /// Opens a nested handle scope. V8 can free the handles made in it when `body` returns.
 pub fn Scope.nested<C, R: ?Discard>(mut s: v8.Scope<C>, body: (mut v8.Scope<C>) -> R fails E) -> R needs { v8.Sys } fails E {
+    s.open = s.open + 1
+    defer s.open = s.open - 1
     let buffer = v8.HandleScopeBuffer { a: 0, b: 0, c: 0 }
     v8.Sys.handle_scope_construct(mut buffer, s.isolate)
     defer v8.Sys.handle_scope_destruct(mut buffer)
     let anchor = v8.Anchor { marker: 0 }
-    let inner = v8.Scope<C> { isolate: s.isolate, context: s.context, anchor }
+    let inner = v8.Scope<C> { isolate: s.isolate, context: s.context, anchor, open: 0 }
+    defer Scope.end(move inner)
     body(mut inner)?
 }
 
@@ -55,6 +77,7 @@ pub fn Scope.escapable<C, T>(
     body: (mut v8.Scope<C>, mut v8.Escape<T>) -> () fails E,
 ) -> Option<v8.Local<T>> needs { v8.Sys } fails E {
     let out = v8.Escape<T> { slot: v8.Sys.bv8_escape_slot(s.isolate), filled: false }
+    defer Escape.end(move out)
     s.nested { inner =>
         body(mut inner, mut out)?
     }?
@@ -77,9 +100,12 @@ pub fn Scope.enter<C, R: ?Discard>(
     context: v8.Local<v8.Context>,
     body: (mut v8.Scope<v8.InContext>) -> R fails E,
 ) -> R needs { v8.Sys } fails E {
+    s.open = s.open + 1
+    defer s.open = s.open - 1
     v8.Sys.context_enter(context.raw)
     defer v8.Sys.context_exit(context.raw)
-    let inner = v8.Scope<v8.InContext> { isolate: s.isolate, context: context.raw, anchor: s.anchor }
+    let inner = v8.Scope<v8.InContext> { isolate: s.isolate, context: context.raw, anchor: s.anchor, open: 0 }
+    defer Scope.end(move inner)
     body(mut inner)?
 }
 
@@ -89,10 +115,14 @@ pub fn Scope.try_catch<C, R: ?Discard>(
     mut s: v8.Scope<C>,
     body: (mut v8.Scope<C>, mut v8.TryCatch) -> R fails E,
 ) -> R needs { v8.Sys } fails E {
+    s.open = s.open + 1
+    defer s.open = s.open - 1
     let ptr = v8.Sys.bv8_try_catch_new(s.isolate)
     defer v8.Sys.bv8_try_catch_delete(ptr)
-    let inner = v8.Scope<C> { isolate: s.isolate, context: s.context, anchor: s.anchor }
+    let inner = v8.Scope<C> { isolate: s.isolate, context: s.context, anchor: s.anchor, open: 0 }
+    defer Scope.end(move inner)
     let tc = v8.TryCatch { ptr }
+    defer TryCatch.end(move tc)
     body(mut inner, mut tc)?
 }
 
@@ -164,7 +194,11 @@ pub struct FunctionCallbackInfo { priv raw: u64 }
 pub struct FunctionCallbackArguments { priv info: v8.FunctionCallbackInfo, priv anchor: view v8.Anchor }
 
 /// The result of a callback: `undefined` until it is set.
-pub struct ReturnValue { priv slot: v8.ReturnSlot }
+pub linear struct ReturnValue { priv slot: v8.ReturnSlot }
+
+priv fn ReturnValue.end(move rv: v8.ReturnValue) {
+    let v8.ReturnValue { .. } = move rv
+}
 
 /// Runs the body of a function callback.
 ///
@@ -185,10 +219,13 @@ pub fn callback_scope(
     v8.Sys.handle_scope_construct(mut buffer, isolate)
     defer v8.Sys.handle_scope_destruct(mut buffer)
     let anchor = v8.Anchor { marker: 0 }
-    let s = v8.Scope<v8.InContext> { isolate, context: v8.Sys.isolate_get_current_context(isolate), anchor }
+    // Before `s`: the compiler assumes that the body may store a view of these in the scope.
     let args = v8.FunctionCallbackArguments { info, anchor }
+    let s = v8.Scope<v8.InContext> { isolate, context: v8.Sys.isolate_get_current_context(isolate), anchor, open: 0 }
+    defer Scope.end(move s)
     let slot = v8.Sys.function_callback_info_get_return_value(info)
     let rv = v8.ReturnValue { slot: v8.ReturnSlot { slot: slot.raw } }
+    defer ReturnValue.end(move rv)
     body(mut s, args, mut rv)
 }
 
@@ -279,16 +316,18 @@ pub fn resolve_module_scope(
 ) -> Option<v8.Raw> needs { v8.Sys } {
     let isolate = v8.Sys.bv8_isolate_current()
     let out = v8.Escape<v8.Module> { slot: v8.Sys.bv8_escape_slot(isolate), filled: false }
+    defer Escape.end(move out)
     let buffer = v8.HandleScopeBuffer { a: 0, b: 0, c: 0 }
     v8.Sys.handle_scope_construct(mut buffer, isolate)
     defer v8.Sys.handle_scope_destruct(mut buffer)
     let anchor = v8.Anchor { marker: 0 }
-    let s = v8.Scope<v8.InContext> { isolate, context, anchor }
     let request = v8.ModuleRequestArguments {
-        specifier: wrap(s, specifier)
-        import_attributes: wrap(s, import_attributes)
-        referrer: wrap(s, referrer)
+        specifier: v8.Local<v8.String> { raw: specifier, scope: anchor }
+        import_attributes: v8.Local<v8.FixedArray> { raw: import_attributes, scope: anchor }
+        referrer: v8.Local<v8.Module> { raw: referrer, scope: anchor }
     }
+    let s = v8.Scope<v8.InContext> { isolate, context, anchor, open: 0 }
+    defer Scope.end(move s)
     body(mut s, request, mut out)
     out.taken()
 }
@@ -304,12 +343,14 @@ pub fn synthetic_module_scope(
 ) -> Option<v8.Raw> needs { v8.Sys } {
     let isolate = v8.Sys.bv8_isolate_current()
     let out = v8.Escape<v8.Value> { slot: v8.Sys.bv8_escape_slot(isolate), filled: false }
+    defer Escape.end(move out)
     let buffer = v8.HandleScopeBuffer { a: 0, b: 0, c: 0 }
     v8.Sys.handle_scope_construct(mut buffer, isolate)
     defer v8.Sys.handle_scope_destruct(mut buffer)
     let anchor = v8.Anchor { marker: 0 }
-    let s = v8.Scope<v8.InContext> { isolate, context, anchor }
-    let module: v8.Local<v8.Module> = wrap(s, module)
-    body(mut s, module, mut out)
+    let handle = v8.Local<v8.Module> { raw: module, scope: anchor }
+    let s = v8.Scope<v8.InContext> { isolate, context, anchor, open: 0 }
+    defer Scope.end(move s)
+    body(mut s, handle, mut out)
     out.taken()
 }

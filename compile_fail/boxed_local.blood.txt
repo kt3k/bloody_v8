@@ -1,0 +1,10 @@
+// Ported from rusty_v8's tests/compile_fail/boxed_local.rs.
+// Copyright 2019-2026 the Deno authors. All rights reserved. MIT license.
+// expect: view_escapes
+namespace compile_fail
+
+pub fn case(mut s: v8.Scope<v8.NoContext>) needs { v8.Sys } {
+    let locals: Vec<v8.Local<v8.Integer>> = []
+    s.nested { s => locals.push(v8.Integer.new(s, 123)) }
+    let _ = locals.len()
+}

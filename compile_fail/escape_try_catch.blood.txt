@@ -1,0 +1,7 @@
+// expect: linear_not_consumed view_escapes
+namespace compile_fail
+
+pub fn case(mut s: v8.Scope<v8.InContext>) -> bool needs { v8.Sys } {
+    let tc = s.try_catch { _s, tc => tc }
+    tc.has_caught()
+}

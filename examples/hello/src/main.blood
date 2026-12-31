@@ -1,0 +1,34 @@
+namespace hello
+
+/// The address of the callback below. V8 needs it as a C function pointer.
+extern service Callbacks {
+    @c_symbol("hello_greet")
+    fn greet() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+}
+
+@c_fn("hello_greet")
+pub fn greet_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { s, args, rv =>
+        let name = args.get(0).to_str_lossy(s)
+        rv.set(v8.String.new(s, "Hello, $name!"))
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { NotFound, std.sys.IoError } {
+    provide { v8.Sys, Callbacks } {
+        let isolate = v8.Isolate.new(.{})
+        defer v8.Isolate.dispose(move isolate)
+        isolate.scope { s =>
+            let context = v8.Context.new(s)
+            s.enter(context) { s =>
+                let greet = v8.Function.new(s, Callbacks.greet()).get()?
+                let _ = v8.Context.global(context, s).set(s, v8.String.new(s, "greet"), greet)
+
+                let source = v8.String.new(s, "greet('V8 ' + [15, 8].join('.'))")
+                let script = v8.Script.compile(s, source).get()?
+                let text = v8.Script.run(script, s).get()?.to_str_lossy(s)
+                std.sys.Stdio.write_out("$text\n")?
+            }?
+        }?
+    }
+}

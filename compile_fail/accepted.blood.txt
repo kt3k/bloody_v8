@@ -1,0 +1,13 @@
+// expect: nothing
+namespace compile_fail
+
+pub fn case(mut s: v8.Scope<v8.NoContext>) needs { v8.Sys } fails { NotFound } {
+    let outer = v8.Integer.new(s, 1)
+    s.nested { s =>
+        assert outer.is_int32()
+        assert v8.Integer.new(s, 2).is_int32()
+    }
+    assert outer.is_int32()
+    let escaped: Option<v8.Local<v8.Integer>> = s.escapable { s, out => out.set(v8.Integer.new(s, 3)) }
+    assert escaped.get()?.is_int32()
+}

@@ -1,0 +1,6 @@
+// expect: linear_not_consumed
+namespace compile_fail
+
+pub fn case() needs { v8.Sys } {
+    let _isolate = v8.Isolate.new(.{})
+}

@@ -1,0 +1,7 @@
+/// Runs JavaScript that calls back into Blood.
+Package {
+    name: "hello"
+    entry: "hello.main"
+    deps: [Dep { name: "v8", source: .Path { path: "../.." }, allow_ffi: true }]
+    ffi: Ffi { symbols: ["hello_*"] }
+}
