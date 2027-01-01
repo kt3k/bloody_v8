@@ -8,8 +8,8 @@ arm64, with V8 15.8.
 
 ## Install
 
-You need Blood 0.0.28 and a C compiler that Blood can use. The package is
-named `v8`, unlike the repository:
+You need Blood 0.0.28 and a C compiler that Blood can use. The package is named
+`v8`, unlike the repository:
 
 ```sh
 blood pkg add github:kt3k/bloody_v8@v158.0.0 --name=v8 --allow-ffi
@@ -89,6 +89,9 @@ blood run hello.main
 name to `tools/gen-sys.py` and run the script.
 
 To update V8, run the "Native release" workflow and copy its URLs and checksums to `package.blood`.
+
+To release a version, change `version` in `package.blood` and the tag in the install command above.
+After CI passes on `main`, run the "Tag version" workflow.
 
 [docs/design.md](docs/design.md) explains the design. Tests ported from rusty_v8 keep its names, so
 you can compare them with its `tests/test_api.rs`.
