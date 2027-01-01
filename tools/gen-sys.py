@@ -116,8 +116,7 @@ ValueSerializer: SetTreatArrayBufferViewsAsHostObjects WriteHeader WriteValue Tr
   WriteUint32 WriteUint64 WriteDouble WriteRawBytes
 ValueDeserializer: ReadHeader ReadValue TransferArrayBuffer TransferSharedArrayBuffer
   SetSupportsLegacyWireFormat ReadUint32 ReadUint64 ReadDouble GetWireFormatVersion
-WasmModuleObject: FromCompiledModule GetCompiledModule Compile
-CompiledWasmModule: DELETE
+WasmModuleObject: FromCompiledModule Compile
 WasmMemoryObject: Buffer
 WasmModuleCompilation: OnBytesReceived Abort DELETE
 """
@@ -127,7 +126,7 @@ TYPED_ARRAYS = [
     "Int32Array", "Float16Array", "Float32Array", "Float64Array", "BigUint64Array", "BigInt64Array",
 ]
 FREE = ["Null", "Undefined"]
-C_FILES = ["shim.c", "serializer.c", "fast_api.c", "cppgc.c", "heap.c", "inspector.c", "strings.c"]
+C_FILES = ["shim.c", "serializer.c", "fast_api.c", "cppgc.c", "heap.c", "inspector.c", "strings.c", "platform.c"]
 
 # Pointer parameters that may be NULL, besides those named `*_or_null`.
 NULLABLE = {
@@ -158,6 +157,7 @@ NULL_RESULTS = {
     "bv8_gc_upgrade", "bv8_gc_get_reference", "bv8_gc_get_member", "bv8_gc_get_weak_member",
     "bv8_string_new_from_one_byte", "bv8_string_new_from_two_byte", "bv8_const_string_get",
     "bv8_string_new_external_one_byte", "bv8_string_new_external_two_byte",
+    "bv8_set_flags_from_command_line",
     "bv8_gc_unwrap", "bv8_session_wrap_object", "bv8_convert_protocol_message",
 }
 SCALARS = {
@@ -185,6 +185,7 @@ HANDLES = {
     "WasmStream": "WasmStreamPtr", "CompiledWasmModule": "CompiledWasmModulePtr",
     "WasmModuleCompilation": "WasmModuleCompilationPtr", "SharedTable": "SharedTablePtr",
     "Serializer": "SerializerPtr", "Deserializer": "DeserializerPtr",
+    "Platform": "PlatformPtr", "Task": "TaskPtr",
     "Inspector": "InspectorPtr", "Session": "SessionPtr", "Remote": "RemotePtr", "Persistent": "PersistentPtr", "WeakPersistent": "WeakPersistentPtr",
     "FastOneByteString": "FastOneByteString", "FastApiCallbackOptions": "FastApiCallbackOptions",
     "ValueSerializer": "ValueSerializerPtr", "ValueDeserializer": "ValueDeserializerPtr",
@@ -211,6 +212,14 @@ CALLBACKS = {
     "NearHeapLimitCallback": "std.ffi.CFn<fn(u64, u64, u64) -> u64>",
     "GCCallback": "std.ffi.CFn<fn(v8.IsolatePtr, i32, i32, u64) -> ()>",
     "InterruptCallback": "std.ffi.CFn<fn(v8.IsolatePtr, u64) -> ()>",
+    "FatalErrorCallback": "std.ffi.CFn<fn([u8], i32, [u8]) -> ()>",
+    "PostTaskCallback": "std.ffi.CFn<fn(u64, v8.IsolateId, move v8.Task) -> ()>",
+    "PostDelayedTaskCallback": "std.ffi.CFn<fn(u64, v8.IsolateId, move v8.Task, f64) -> ()>",
+    "AllocatePagesCallback": "std.ffi.CFn<fn(u64, u64, u64, v8.PagePermission) -> bool>",
+    "PagesAllocatedCallback": "std.ffi.CFn<fn(u64, u64, u64, v8.PagePermission) -> ()>",
+    "FreePagesCallback": "std.ffi.CFn<fn(u64, u64, u64) -> ()>",
+    "ReleasePagesCallback": "std.ffi.CFn<fn(u64, u64, u64, u64) -> ()>",
+    "SetPermissionsCallback": "std.ffi.CFn<fn(u64, u64, u64, v8.PagePermission) -> bool>",
     "GroupCallback": "std.ffi.CFn<fn(u64, i32) -> ()>",
     "UniqueIdCallback": "std.ffi.CFn<fn(u64) -> i64>",
     "ConsoleCallback": "std.ffi.CFn<fn(u64, i32, i32, [u8], [u8], u32, u32) -> ()>",

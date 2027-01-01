@@ -21,11 +21,14 @@ typedef const void *Handle;
 #define bytes_new bloody_v8_bytes_new
 #define current_platform bloody_v8_current_platform
 #define inspectors_close bloody_v8_inspectors_close
+#define next_epoch bloody_v8_next_epoch
 #define node_init bloody_v8_node_init
 #define node_link bloody_v8_node_link
 #define node_unlink bloody_v8_node_unlink
 #define remote_close bloody_v8_remote_close
 #define remote_new bloody_v8_remote_new
+#define v8_release bloody_v8_release
+#define v8_retain bloody_v8_retain
 
 /* A `std::shared_ptr`. Its reference count is atomic. */
 typedef struct {
@@ -76,6 +79,7 @@ typedef struct {
   StartupData blob;         /* Owns `data`. */
   uint64_t *external_references;
   Remote *remote; /* NULL once the isolate is disposed. */
+  uint64_t epoch; /* From `next_epoch`. */
 } Annex;
 
 Annex *annex_of(Isolate *);
@@ -85,6 +89,12 @@ void inspectors_close(Annex *);
 
 /* The platform of this process. */
 Platform *current_platform(void);
+/* Ends the process if V8 was disposed. */
 void bv8_initialize(void);
+/* Count the objects that need V8, besides those that belong to an isolate. */
+void v8_retain(void);
+void v8_release(void);
+/* A larger number for each isolate. */
+uint64_t next_epoch(void);
 
 #endif

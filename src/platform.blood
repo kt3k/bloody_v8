@@ -1,0 +1,203 @@
+/// The platform: which threads run V8's tasks, and when. And the start and the end of V8.
+///
+/// Most programs need none of this, because the first isolate initializes V8 with a default platform.
+namespace v8
+
+/// Runs the tasks of V8: work in the background, such as compiling, and work that isolates must do on
+/// their own threads, such as resolving a promise of `Atomics.waitAsync`.
+///
+/// It is linear. Give it to `v8.initialize_platform`, or end it with `Platform.release`.
+pub linear struct Platform { priv ptr: v8.PlatformPtr }
+
+@derive(Copy)
+@repr(transparent)
+pub struct PlatformPtr { priv raw: u64 }
+
+/// Like the platform that V8 uses by default, but only the threads that descend from the one that
+/// initializes V8 can use V8: V8 then protects some of its memory better.
+///
+/// There are at most 16 threads for background tasks; 0 chooses a number that suits the processor. With
+/// `idle_task_support`, call `Scope.run_idle_tasks`.
+pub fn new_default_platform(thread_pool_size: u32, idle_task_support: bool) -> v8.Platform needs { v8.Sys } {
+    v8.Platform { ptr: v8.Sys.bv8_platform_new(thread_pool_size, idle_task_support, false) }
+}
+
+/// The platform that V8 uses by default, with a chosen number of threads. Any thread can use V8.
+pub fn new_unprotected_default_platform(thread_pool_size: u32, idle_task_support: bool) -> v8.Platform needs { v8.Sys } {
+    v8.Platform { ptr: v8.Sys.bv8_platform_new(thread_pool_size, idle_task_support, true) }
+}
+
+/// A platform without threads. It needs the flag `--single-threaded`.
+pub fn new_single_threaded_default_platform(idle_task_support: bool) -> v8.Platform needs { v8.Sys } {
+    v8.Platform { ptr: v8.Sys.bv8_platform_new_single_threaded(idle_task_support) }
+}
+
+/// A platform that gives the tasks of isolates to the program, for its own event loop. Background tasks
+/// still run on V8's threads. `unprotected` means that any thread can use V8.
+pub fn new_custom_platform(thread_pool_size: u32, idle_task_support: bool, unprotected: bool, platform_impl: v8.PlatformImpl) -> v8.Platform needs { v8.Sys } {
+    let p = platform_impl
+    v8.Platform {
+        ptr: v8.Sys.bv8_platform_new_custom(
+            thread_pool_size, idle_task_support, unprotected, p.post_task, p.post_non_nestable_task, p.post_delayed_task,
+            p.post_non_nestable_delayed_task, p.post_idle_task, p.drop, p.on_allocate_pages, p.on_pages_allocated,
+            p.on_free_pages, p.on_release_pages, p.on_set_permissions, p.on_recommit_pages, p.on_decommit_pages, p.data,
+        )
+    }
+}
+
+/// Ends a platform that V8 does not use.
+pub fn Platform.release(move p: v8.Platform) needs { v8.Sys } {
+    let v8.Platform { ptr } = move p
+    v8.Sys.bv8_platform_delete(ptr)
+}
+
+/// Chooses the platform. Returns false, and ends `platform`, if V8 already has one.
+pub fn initialize_platform(move platform: v8.Platform) -> bool needs { v8.Sys } {
+    let v8.Platform { ptr } = move platform
+    v8.Sys.bv8_initialize_platform(ptr)
+}
+
+/// Initializes V8 now instead of with the first isolate. Afterwards, V8 takes no more flags.
+pub fn initialize() needs { v8.Sys } {
+    v8.Sys.bv8_initialize()
+}
+
+/// Ends V8 and its threads, for good. Programs seldom need this, as the end of the process does it too.
+///
+/// Returns false and does nothing if V8 was not initialized, or if there still is an isolate, a
+/// `BackingStore`, a `SharedTable` or a `CompiledWasmModule`.
+pub fn dispose() -> bool needs { v8.Sys } {
+    v8.Sys.bv8_dispose()
+}
+
+/// Ends the platform, after `v8.dispose`. Without that, returns false and does nothing.
+pub fn dispose_platform() -> bool needs { v8.Sys } {
+    v8.Sys.bv8_dispose_platform()
+}
+
+/// Sets V8 flags from the arguments of the program, of which the first is its name. Returns the
+/// arguments that V8 does not know. `--help` prints V8's flags and ends the process.
+///
+/// `.None` means that V8 was already initialized: V8 freezes its flags then.
+pub fn set_flags_from_command_line(args: Vec<str>) -> Option<Vec<str>> needs { v8.Sys } {
+    let packed: Vec<u8> = []
+    for arg in args {
+        for byte in std.bytes.of_str(arg) {
+            assert byte != 0
+            packed.push(byte)
+        }
+        packed.push(0)
+    }
+    let .Some(bytes) = v8.Sys.bv8_set_flags_from_command_line(packed) else { return .None }
+    let rest: Vec<str> = []
+    let word: Vec<u8> = []
+    for byte in take_bytes(bytes) {
+        if byte == 0 {
+            rest.push(std.text.from_utf8_lossy(word))
+            word.truncate(0)
+        } else {
+            word.push(byte)
+        }
+    }
+    .Some(rest)
+}
+
+/// Calls `callback` when V8 finds a fatal error, such as a failed check. It gets the file of V8, the
+/// line, and the message. The process ends afterwards. The callback must not use V8.
+pub fn set_fatal_error_handler(callback: std.ffi.CFn<fn([u8], i32, [u8]) -> ()>) needs { v8.Sys } {
+    v8.Sys.bv8_set_fatal_error_handler(callback)
+}
+
+/// Runs idle tasks for about `idle_time_in_seconds`. The platform must support them.
+pub fn Scope.run_idle_tasks<C>(s: v8.Scope<C>, idle_time_in_seconds: f64) needs { v8.Sys } {
+    v8.Sys.bv8_run_idle_tasks(s.isolate, idle_time_in_seconds)
+}
+
+// --- Custom platforms ---
+
+/// Tells isolates apart. An isolate can get the ID of one that is gone.
+@derive(Copy, Eq, Hash, Show)
+@repr(transparent)
+pub struct IsolateId { priv raw: u64 }
+
+pub fn Scope.isolate_id<C>(s: v8.Scope<C>) -> v8.IsolateId { v8.IsolateId { raw: isolate_address(s.isolate) } }
+
+/// The ID as a number, such as for a key.
+pub fn IsolateId.value(id: v8.IsolateId) -> u64 { id.raw }
+
+/// What V8 wants to do on the thread of an isolate. It is linear: end it with `Task.run` or
+/// `Task.release`. It can move to another thread, and can outlive its isolate.
+@repr(transparent)
+pub linear struct Task { priv ptr: v8.TaskPtr }
+
+@derive(Copy)
+@repr(transparent)
+pub struct TaskPtr { priv raw: u64 }
+
+/// Runs the task and ends it. Returns false if it is for another isolate, or for one that is gone.
+pub fn Task.run<C>(move t: v8.Task, s: v8.Scope<C>) -> bool needs { v8.Sys } {
+    let v8.Task { ptr } = move t
+    v8.Sys.bv8_task_run(ptr, s.isolate, 0.0)
+}
+
+/// Runs an idle task, which should end before the deadline. This is a time of V8's own clock.
+pub fn Task.run_idle<C>(move t: v8.Task, s: v8.Scope<C>, deadline_in_seconds: f64) -> bool needs { v8.Sys } {
+    let v8.Task { ptr } = move t
+    v8.Sys.bv8_task_run(ptr, s.isolate, deadline_in_seconds)
+}
+
+/// Ends the task without running it.
+pub fn Task.release(move t: v8.Task) needs { v8.Sys } {
+    let v8.Task { ptr } = move t
+    v8.Sys.bv8_task_delete(ptr)
+}
+
+/// What the program can do with memory pages.
+@derive(Copy, Eq, Show)
+@repr(i32)
+pub enum PagePermission {
+    NoAccess
+    Read
+    ReadWrite
+    ReadWriteExecute
+    ReadExecute
+    NoAccessWillJitLater
+}
+
+/// The callbacks of a custom platform. V8 calls them on any thread, even several at once. So `data` can
+/// be a box of `std.hot.box_new_shared`, but not of `box_new`.
+///
+/// The callbacks for tasks get `data`, the isolate and the task. They must not
+/// run it: queue it for the thread of the isolate, which calls `Task.run` outside of JavaScript.
+///
+/// The callbacks for pages see how V8 uses memory. They get `data`, then an address except for
+/// `on_allocate_pages`, and a length. They must be fast and must not use V8. Most of V8's code ends the
+/// process if one of them refuses, but a large `ArrayBuffer` throws a `RangeError`.
+@derive(Copy)
+pub struct PlatformImpl {
+    post_task: std.ffi.CFn<fn(u64, v8.IsolateId, move v8.Task) -> ()>
+    /// The task should run after this number of seconds.
+    post_delayed_task: std.ffi.CFn<fn(u64, v8.IsolateId, move v8.Task, f64) -> ()>
+    /// The task must not run inside another task. By default, this is `post_task`.
+    post_non_nestable_task: Option<std.ffi.CFn<fn(u64, v8.IsolateId, move v8.Task) -> ()>> = .None
+    /// By default, this is `post_delayed_task`.
+    post_non_nestable_delayed_task: Option<std.ffi.CFn<fn(u64, v8.IsolateId, move v8.Task, f64) -> ()>> = .None
+    /// The task should run with `Task.run_idle` when the program has nothing else to do. By default,
+    /// it does not run.
+    post_idle_task: Option<std.ffi.CFn<fn(u64, v8.IsolateId, move v8.Task) -> ()>> = .None
+    /// The platform is gone.
+    drop: Option<std.ffi.CFn<fn(u64) -> ()>> = .None
+    /// Gets the length, the alignment and the permission. Return false to refuse.
+    on_allocate_pages: Option<std.ffi.CFn<fn(u64, u64, u64, v8.PagePermission) -> bool>> = .None
+    /// Follows each `on_allocate_pages` that returns true. The address is 0 if there was no memory.
+    on_pages_allocated: Option<std.ffi.CFn<fn(u64, u64, u64, v8.PagePermission) -> ()>> = .None
+    on_free_pages: Option<std.ffi.CFn<fn(u64, u64, u64) -> ()>> = .None
+    /// Gets the old and the new length.
+    on_release_pages: Option<std.ffi.CFn<fn(u64, u64, u64, u64) -> ()>> = .None
+    /// Return false to refuse.
+    on_set_permissions: Option<std.ffi.CFn<fn(u64, u64, u64, v8.PagePermission) -> bool>> = .None
+    /// Return false to refuse.
+    on_recommit_pages: Option<std.ffi.CFn<fn(u64, u64, u64, v8.PagePermission) -> bool>> = .None
+    on_decommit_pages: Option<std.ffi.CFn<fn(u64, u64, u64) -> ()>> = .None
+    data: u64 = 0
+}

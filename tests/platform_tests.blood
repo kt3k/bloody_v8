@@ -1,0 +1,281 @@
+// Ported from rusty_v8's tests/test_custom_platform.rs, tests/test_custom_platform_page_allocator.rs
+// and tests/test_single_threaded_default_platform.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+//
+// Each test is a process of its own, so it can choose the platform.
+namespace v8_tests
+
+extern service PlatformCallbacks {
+    @c_symbol("bv8_test_post_task")
+    fn post_task() -> std.ffi.CFn<fn(u64, v8.IsolateId, move v8.Task) -> ()>
+
+    @c_symbol("bv8_test_post_delayed_task")
+    fn post_delayed_task() -> std.ffi.CFn<fn(u64, v8.IsolateId, move v8.Task, f64) -> ()>
+
+    @c_symbol("bv8_test_drop_task")
+    fn drop_task() -> std.ffi.CFn<fn(u64, v8.IsolateId, move v8.Task) -> ()>
+
+    @c_symbol("bv8_test_drop_delayed_task")
+    fn drop_delayed_task() -> std.ffi.CFn<fn(u64, v8.IsolateId, move v8.Task, f64) -> ()>
+
+    @c_symbol("bv8_test_drop_platform")
+    fn drop_platform() -> std.ffi.CFn<fn(u64) -> ()>
+
+    @c_symbol("bv8_test_allocate_pages")
+    fn allocate_pages() -> std.ffi.CFn<fn(u64, u64, u64, v8.PagePermission) -> bool>
+
+    @c_symbol("bv8_test_pages_allocated")
+    fn pages_allocated() -> std.ffi.CFn<fn(u64, u64, u64, v8.PagePermission) -> ()>
+}
+
+/// What the callbacks saw. It is in a shared `std.hot` box, because V8 calls them on any thread.
+pub struct PlatformLog {
+    posted: u64 = 0
+    delayed: u64 = 0
+    drops: u64 = 0
+    max_requested: u64 = 0
+    in_flight: i64 = 0
+    allocated: u64 = 0
+    rejected: u64 = 0
+    limit: u64 = 4611686018427387904
+}
+
+/// The last task that V8 posted.
+pub linear struct TaskSlot { task: Option<v8.Task> }
+
+/// Takes the log out of its box, once no other thread has it.
+priv fn platform_log_take(log: u64) -> PlatformLog {
+    loop {
+        match std.hot.try_box_take<PlatformLog>(log) {
+            .Some(x) => { return x }
+            .None => {}
+        }
+    }
+}
+
+priv fn log_change<R>(log: u64, change: (mut PlatformLog) -> R) -> R {
+    let x = platform_log_take(log)
+    let result = change(mut x)
+    assert std.hot.try_box_put(log, x) is .None
+    result
+}
+
+@c_fn("bv8_test_post_delayed_task")
+pub fn platform_test_post_delayed_task(data: u64, _isolate: v8.IsolateId, move task: v8.Task, _delay: f64) needs { v8.Sys } {
+    log_change(data) { x => x.delayed = x.delayed + 1 }
+    v8.Task.release(move task)
+}
+
+@c_fn("bv8_test_drop_task")
+pub fn platform_test_drop_task(data: u64, _isolate: v8.IsolateId, move task: v8.Task) needs { v8.Sys } {
+    log_change(data) { x => x.posted = x.posted + 1 }
+    v8.Task.release(move task)
+}
+
+@c_fn("bv8_test_drop_platform")
+pub fn platform_test_drop(data: u64) { log_change(data) { x => x.drops = x.drops + 1 } }
+
+test "custom_platform_foreground_task_ownership" {
+    provide { v8.Sys, PlatformCallbacks } {
+        assert v8.set_flags_from_string("--allow-natives-syntax")
+        let log = std.hot.box_new_shared(PlatformLog {})
+        let platform = v8.new_custom_platform(0, false, true, .{
+            post_task: PlatformCallbacks.drop_task()
+            post_delayed_task: PlatformCallbacks.post_delayed_task()
+            drop: .Some(PlatformCallbacks.drop_platform())
+            data: log
+        })
+        assert v8.initialize_platform(move platform)
+        v8.initialize()
+        with_context { s =>
+            assert is_true(s, "1 + 2 === 3")
+            log_change(log) { x => x.posted = 0 }
+            // `Atomics.waitAsync` posts a task when it is notified.
+            assert eval(s, "const a = new Int32Array(new SharedArrayBuffer(16)); Atomics.waitAsync(a, 0, 0); Atomics.notify(a, 0, 1)") is .Some(_)
+            assert log_change(log) { x => x.posted } > 0
+        }
+        assert v8.dispose()
+        assert v8.dispose_platform()
+        assert log_change(log) { x => x.drops } == 1
+    }
+}
+
+@c_fn("bv8_test_allocate_pages")
+pub fn platform_test_allocate_pages(data: u64, length: u64, _alignment: u64, _permission: v8.PagePermission) -> bool {
+    log_change(data) { x =>
+        if length > x.max_requested { x.max_requested = length }
+        if length >= x.limit {
+            x.rejected = x.rejected + 1
+            false
+        } else {
+            x.in_flight = x.in_flight + 1
+            true
+        }
+    }
+}
+
+@c_fn("bv8_test_pages_allocated")
+pub fn platform_test_pages_allocated(data: u64, address: u64, _length: u64, _permission: v8.PagePermission) {
+    log_change(data) { x =>
+        x.in_flight = x.in_flight - 1
+        if address != 0 { x.allocated = x.allocated + 1 }
+    }
+}
+
+test "custom_platform_page_allocator_hooks" {
+    provide { v8.Sys, PlatformCallbacks } {
+        let log = std.hot.box_new_shared(PlatformLog {})
+        let platform = v8.new_custom_platform(0, false, false, .{
+            post_task: PlatformCallbacks.drop_task()
+            post_delayed_task: PlatformCallbacks.post_delayed_task()
+            on_allocate_pages: .Some(PlatformCallbacks.allocate_pages())
+            on_pages_allocated: .Some(PlatformCallbacks.pages_allocated())
+            data: log
+        })
+        assert v8.initialize_platform(move platform)
+        with_context { s =>
+            let size: u64 = 67108864
+            log_change(log) { x =>
+                x.max_requested = 0
+                x.allocated = 0
+            }
+            assert eval(s, "globalThis.rab = new ArrayBuffer(16, { maxByteLength: 64 << 20 })") is .Some(_)
+            let seen = log_change(log) { x => (x.max_requested, x.allocated) }
+            assert seen.0 >= size
+            assert seen.0 < 2 * size
+            assert seen.1 > 0
+
+            log_change(log) { x => x.limit = 1073741824 }
+            assert is_true(s, "try { new ArrayBuffer(0, { maxByteLength: 2 ** 31 }); false } catch (e) { e instanceof RangeError }")
+            log_change(log) { x => x.limit = 4611686018427387904 }
+            assert log_change(log) { x => x.rejected } > 0
+        }
+        assert log_change(log) { x => x.in_flight } == 0
+    }
+}
+
+test "single_threaded_default_platform" {
+    provide { v8.Sys, PlatformCallbacks } {
+        assert v8.set_flags_from_string("--single_threaded")
+        assert v8.initialize_platform(v8.new_single_threaded_default_platform(false))
+        v8.initialize()
+        with_context { s => assert eval(s, "Math.random()") is .Some(_) }
+        assert v8.dispose()
+        assert v8.dispose_platform()
+    }
+}
+
+// Ours.
+
+@c_fn("bv8_test_drop_delayed_task")
+pub fn platform_test_drop_delayed_task(_data: u64, _isolate: v8.IsolateId, move task: v8.Task, _delay: f64) needs { v8.Sys } {
+    v8.Task.release(move task)
+}
+
+@c_fn("bv8_test_post_task")
+pub fn platform_test_post_task(data: u64, _isolate: v8.IsolateId, move task: v8.Task) needs { v8.Sys } {
+    let .Some(slot) = std.hot.try_box_take<TaskSlot>(data) else { assert false }
+    release_slot(move slot)
+    store_task(data, move task)
+}
+
+priv fn release_slot(move slot: TaskSlot) needs { v8.Sys } {
+    let TaskSlot { task } = move slot
+    match task {
+        .Some(task) => v8.Task.release(move task)
+        .None => {}
+    }
+}
+
+priv fn store_task(data: u64, move task: v8.Task) needs { v8.Sys } {
+    match std.hot.try_box_put(data, TaskSlot { task: .Some(move task) }) {
+        .None => {}
+        .Some(slot) => {
+            release_slot(move slot)
+            assert false
+        }
+    }
+}
+
+/// A platform that keeps the last task.
+priv fn slot_platform() -> u64 needs { v8.Sys, PlatformCallbacks } {
+    let slot = match std.hot.try_box_new_shared(TaskSlot { task: .None }) {
+        .Ok(raw) => raw
+        .Err(slot) => {
+            release_slot(move slot)
+            assert false
+        }
+    }
+    assert v8.initialize_platform(v8.new_custom_platform(1, false, true, .{
+        post_task: PlatformCallbacks.post_task()
+        post_delayed_task: PlatformCallbacks.drop_delayed_task()
+        data: slot
+    }))
+    slot
+}
+
+priv fn slot_take(data: u64) -> v8.Task needs { v8.Sys } {
+    let .Some(slot) = std.hot.try_box_into_inner<TaskSlot>(data) else { assert false }
+    let TaskSlot { task } = move slot
+    let .Some(task) = move task else { assert false }
+    task
+}
+
+test "task_run" {
+    provide { v8.Sys, PlatformCallbacks } {
+        let data = slot_platform()
+        with_context { s =>
+            assert eval(s, "globalThis.done = false; const a = new Int32Array(new SharedArrayBuffer(16)); Atomics.waitAsync(a, 0, 0).value.then(() => { done = true }); Atomics.notify(a, 0, 1)") is .Some(_)
+            assert is_true(s, "!done")
+            let task = slot_take(data)
+            assert v8.Task.run(move task, s)
+            s.perform_microtask_checkpoint()
+            assert is_true(s, "done")
+        }
+    }
+}
+
+test "task_of_another_isolate" {
+    provide { v8.Sys, PlatformCallbacks } {
+        let data = slot_platform()
+        with_context { s =>
+            assert eval(s, "const a = new Int32Array(new SharedArrayBuffer(16)); Atomics.waitAsync(a, 0, 0); Atomics.notify(a, 0, 1)") is .Some(_)
+        }
+        // This isolate can get the address of the last one.
+        with_isolate { s => assert !v8.Task.run(slot_take(data), s) }
+    }
+}
+
+test "dispose_waits_for_users" {
+    provide { v8.Sys, PlatformCallbacks } {
+        assert !v8.dispose()
+        assert !v8.dispose_platform()
+        let isolate = v8.Isolate.new(.{})
+        assert !v8.dispose()
+        assert !v8.initialize_platform(v8.new_unprotected_default_platform(1, false))
+        v8.Isolate.dispose(move isolate)
+        let store = v8.ArrayBuffer.new_backing_store_from_bytes([1, 2, 3])
+        assert !v8.dispose()
+        v8.BackingStore.release(move store)
+        assert !v8.dispose_platform()
+        assert v8.dispose()
+        assert !v8.dispose()
+        assert v8.dispose_platform()
+    }
+}
+
+test "set_flags_from_command_line" {
+    provide { v8.Sys, PlatformCallbacks } {
+        let rest = v8.set_flags_from_command_line(["program", "--expose_gc", "--not-a-flag-of-v8", "file.js"]).get()?
+        assert rest == ["program", "--not-a-flag-of-v8", "file.js"]
+        with_context { s => assert is_true(s, "typeof gc === 'function'") }
+        assert v8.set_flags_from_command_line(["program"]) is .None
+    }
+}
+
+test "idle_tasks" {
+    provide { v8.Sys, PlatformCallbacks } {
+        assert v8.initialize_platform(v8.new_unprotected_default_platform(1, true))
+        with_isolate { s => s.run_idle_tasks(0.01) }
+    }
+}

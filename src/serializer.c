@@ -2,20 +2,10 @@
  *
  * V8 asks its embedder how to write shared memory, Wasm modules and host objects. Shared memory and
  * modules go through a `SharedTable`: the stream holds only an index. Host objects go to callbacks. */
-#include <pthread.h>
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
+#include "shim.h"
 
-typedef struct Isolate Isolate;
 typedef struct BackingStore BackingStore;
 typedef struct CompiledWasmModule CompiledWasmModule;
-typedef const void *Handle;
-typedef struct {
-  void *pointers[2];
-} SharedPtr;
 enum { JUST_FALSE, JUST_TRUE, NOTHING }; /* rusty_v8's `MaybeBool`. */
 
 BackingStore *std__shared_ptr__v8__BackingStore__get(const SharedPtr *);
@@ -53,6 +43,7 @@ SharedTable *bv8_shared_table_new(void) {
   SharedTable *self = calloc(1, sizeof(SharedTable));
   if (!self || pthread_mutex_init(&self->lock, NULL)) abort();
   self->references = 1;
+  v8_retain();
   return self;
 }
 
@@ -76,6 +67,7 @@ void bv8_shared_table_release(SharedTable *self) {
   free(self->modules);
   pthread_mutex_destroy(&self->lock);
   free(self);
+  v8_release();
 }
 
 static void *grow(void *items, size_t count, size_t size) {

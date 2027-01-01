@@ -14,7 +14,7 @@ pub fn WasmModuleObject.from_compiled_module(s: v8.Scope<v8.InContext>, module: 
 
 /// The code, which does not belong to an isolate.
 pub fn WasmModuleObject.get_compiled_module(m: v8.Local<v8.WasmModuleObject>) -> v8.CompiledWasmModule needs { v8.Sys } {
-    v8.CompiledWasmModule { ptr: v8.Sys.wasm_module_object_get_compiled_module(m.raw) }
+    v8.CompiledWasmModule { ptr: v8.Sys.bv8_compiled_wasm_module_of(m.raw) }
 }
 
 /// The code of a module. End it with `CompiledWasmModule.release`.
@@ -22,7 +22,7 @@ pub linear struct CompiledWasmModule { priv ptr: v8.CompiledWasmModulePtr }
 
 pub fn CompiledWasmModule.release(move m: v8.CompiledWasmModule) needs { v8.Sys } {
     let v8.CompiledWasmModule { ptr } = move m
-    v8.Sys.compiled_wasm_module_delete(ptr)
+    v8.Sys.bv8_compiled_wasm_module_release(ptr)
 }
 
 /// The bytes that it was compiled from.

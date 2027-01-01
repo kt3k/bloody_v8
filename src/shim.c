@@ -4,13 +4,7 @@
 
 typedef struct TryCatch TryCatch;
 
-const char *v8__V8__GetVersion(void);
-void v8__V8__SetFlagsFromString(const char *flags, size_t length);
-Platform *v8__Platform__NewUnprotectedDefaultPlatform(int threads, bool idle_tasks);
-bool v8__Platform__PumpMessageLoop(Platform *, Isolate *, bool wait);
 void v8__Platform__NotifyIsolateShutdown(Platform *, Isolate *);
-void v8__V8__InitializePlatform(Platform *);
-void v8__V8__Initialize(void);
 void *v8__ArrayBuffer__Allocator__NewDefaultAllocator(void);
 size_t v8__Isolate__CreateParams__SIZEOF(void);
 void v8__Isolate__CreateParams__CONSTRUCT(void *);
@@ -89,44 +83,6 @@ void bv8_bytes_take(Bytes *self, uint8_t *out, size_t length) {
   if (length != self->length) abort();
   if (length) memcpy(out, self->data, length);
   free(self);
-}
-
-/* --- Process ------------------------------------------------------------------------------ */
-
-static pthread_once_t init_once = PTHREAD_ONCE_INIT;
-static pthread_mutex_t init_lock = PTHREAD_MUTEX_INITIALIZER;
-static bool initialized;
-static Platform *platform;
-
-Platform *current_platform(void) { return platform; }
-
-static void initialize(void) {
-  pthread_mutex_lock(&init_lock);
-  /* Unprotected: Blood threads that create isolates need not descend from this one. */
-  platform = v8__Platform__NewUnprotectedDefaultPlatform(0, false);
-  v8__V8__InitializePlatform(platform);
-  v8__V8__Initialize();
-  initialized = true;
-  pthread_mutex_unlock(&init_lock);
-}
-
-void bv8_initialize(void) { pthread_once(&init_once, initialize); }
-
-/* Returns false once V8 is initialized, because V8 freezes its flags then. */
-bool bv8_set_flags(const char *flags, size_t length) {
-  pthread_mutex_lock(&init_lock);
-  bool ok = !initialized;
-  if (ok) v8__V8__SetFlagsFromString(flags, length);
-  pthread_mutex_unlock(&init_lock);
-  return ok;
-}
-
-size_t bv8_version(char *out, size_t capacity) {
-  const char *version = v8__V8__GetVersion();
-  size_t length = strlen(version);
-  if (length > capacity) length = capacity;
-  memcpy(out, version, length);
-  return length;
 }
 
 /* --- Isolate ------------------------------------------------------------------------------ */
@@ -237,6 +193,8 @@ Isolate *bv8_isolate_new(const uint64_t *limits, bool allow_atomics_wait, bool s
   bv8_initialize();
   Annex *annex = calloc(1, sizeof(Annex));
   if (!annex || v8__Isolate__CreateParams__SIZEOF() != sizeof(CreateParams)) abort();
+  annex->epoch = next_epoch();
+  v8_retain();
   node_init(&annex->weaks);
   node_init(&annex->streams);
   node_init(&annex->inspectors);
@@ -304,17 +262,18 @@ static Bytes *isolate_end(Isolate *isolate, bool make_blob, bool keep_function_c
       if (blob.data) bytes = bytes_new(blob.data, (size_t)blob.raw_size);
       v8__StartupData__data__DELETE(blob.data);
     }
-    v8__Platform__NotifyIsolateShutdown(platform, isolate);
+    v8__Platform__NotifyIsolateShutdown(current_platform(), isolate);
     v8__SnapshotCreator__DESTRUCT(annex->creator);
     free(annex->creator);
   } else {
-    v8__Platform__NotifyIsolateShutdown(platform, isolate);
+    v8__Platform__NotifyIsolateShutdown(current_platform(), isolate);
     v8__Isolate__Dispose(isolate);
   }
   annex->isolate = NULL;
   annex->handles++; /* A finalizer can release the last handle. */
   weaks_finalize(annex);
   annex_release(annex);
+  v8_release();
   return bytes;
 }
 
@@ -357,10 +316,6 @@ static void on_promise_reject(PromiseRejectMessage message) {
 void bv8_isolate_set_promise_reject_callback(Isolate *isolate, PromiseRejectCallback callback) {
   annex_of(isolate)->on_promise_reject = callback;
   v8__Isolate__SetPromiseRejectCallback(isolate, on_promise_reject);
-}
-
-bool bv8_pump_message_loop(Isolate *isolate) {
-  return v8__Platform__PumpMessageLoop(platform, isolate, false);
 }
 
 /* --- Global ------------------------------------------------------------------------------- */
@@ -705,6 +660,7 @@ static StoreRef *store_ref(SharedPtr shared) {
   StoreRef *self = malloc(sizeof(StoreRef));
   if (!self) abort();
   *self = shared;
+  v8_retain();
   return self;
 }
 
@@ -761,6 +717,7 @@ StoreRef *bv8_backing_store_clone(const StoreRef *store) {
 void bv8_backing_store_release(StoreRef *store) {
   std__shared_ptr__v8__BackingStore__reset(store);
   free(store);
+  v8_release();
 }
 
 size_t bv8_backing_store_use_count(const StoreRef *store) {
@@ -816,6 +773,19 @@ size_t bv8_backing_store_write(const StoreRef *store, size_t offset, const uint8
 typedef struct CompiledWasmModule CompiledWasmModule;
 const uint8_t *v8__CompiledWasmModule__GetWireBytesRef(CompiledWasmModule *, size_t *length);
 const char *v8__CompiledWasmModule__SourceUrl(CompiledWasmModule *, size_t *length);
+
+CompiledWasmModule *v8__WasmModuleObject__GetCompiledModule(Handle);
+void v8__CompiledWasmModule__DELETE(CompiledWasmModule *);
+
+CompiledWasmModule *bv8_compiled_wasm_module_of(Handle module) {
+  v8_retain();
+  return v8__WasmModuleObject__GetCompiledModule(module);
+}
+
+void bv8_compiled_wasm_module_release(CompiledWasmModule *self) {
+  v8__CompiledWasmModule__DELETE(self);
+  v8_release();
+}
 
 Bytes *bv8_compiled_wasm_module_wire_bytes(CompiledWasmModule *self) {
   size_t length;
