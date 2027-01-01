@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes src/sys.blood from rusty_v8's src/binding.cc and src/shim.c.
+"""Writes src/sys.blood from rusty_v8's src/binding.cc and our C files.
 
 Usage: tools/gen-sys.py [--check] PATH_TO_BINDING_CC
 
@@ -17,7 +17,10 @@ NAMES = """
 Isolate: GetCurrentContext GetEnteredOrMicrotaskContext GetMicrotasksPolicy SetMicrotasksPolicy
   PerformMicrotaskCheckpoint EnqueueMicrotask ThrowException TerminateExecution
   IsExecutionTerminating CancelTerminateExecution Enter Exit LowMemoryNotification
-  RequestGarbageCollectionForTesting
+  RequestGarbageCollectionForTesting ClearKeptObjects HasPendingBackgroundTasks
+  GetCurrentHostDefinedOptions GetDataFromSnapshotOnce SetPromiseHook SetPrepareStackTraceCallback
+  SetHostInitializeImportMetaObjectCallback SetHostImportModuleDynamicallyCallback
+  AddMessageListener SetCaptureStackTraceForUncaughtExceptions SetWasmStreamingCallback
 HandleScope: CONSTRUCT DESTRUCT
 Local: New
 Global: New
@@ -29,7 +32,7 @@ Value: IsUndefined IsNull IsNullOrUndefined IsTrue IsFalse IsSymbol IsFunction I
   IsExternal IsArrayBuffer IsSharedArrayBuffer IsArrayBufferView IsTypedArray IsDataView IsProxy
   IsUint8Array IsUint8ClampedArray IsInt8Array IsUint16Array IsInt16Array IsUint32Array IsInt32Array
   IsFloat16Array IsFloat32Array IsFloat64Array IsBigUint64Array IsBigInt64Array
-  IsModuleNamespaceObject IsArgumentsObject IsMapIterator
+  IsModuleNamespaceObject IsWasmModuleObject IsWasmMemoryObject IsArgumentsObject IsMapIterator
   IsSetIterator IsGeneratorObject StrictEquals SameValue ToString ToDetailString ToNumber ToInteger ToObject
   InstanceOf NumberValue IntegerValue Uint32Value Int32Value BooleanValue TypeOf GetHash
 Boolean: New Value
@@ -46,7 +49,7 @@ Integer: New NewFromUnsigned Value
 BigInt: New NewFromUnsigned NewFromWords Uint64Value Int64Value WordCount ToWordsArray
 Template: Set SetIntrinsicDataProperty SetNativeDataProperty SetLazyDataProperty
 ObjectTemplate: New NewInstance InternalFieldCount SetInternalFieldCount SetImmutableProto
-  SetAccessorProperty
+  SetAccessorProperty SetNamedPropertyHandler SetIndexedPropertyHandler SetCallAsFunctionHandler
 FunctionTemplate: New GetFunction SetClassName Inherit ReadOnlyPrototype RemovePrototype HasInstance
   PrototypeTemplate InstanceTemplate SetAccessorProperty
 Signature: New
@@ -66,7 +69,7 @@ JSON: Parse Stringify
 Promise: State HasHandler MarkAsHandled Result Catch Then Then2
 Promise__Resolver: New GetPromise Resolve Reject
 Proxy: New GetHandler GetTarget IsRevoked Revoke
-Context: New Enter Exit Global GetSecurityToken SetSecurityToken UseDefaultSecurityToken
+Context: GetNumberOfEmbedderDataFields FromSnapshot GetDataFromSnapshotOnce GetEmbedderData SetEmbedderData New Enter Exit Global GetSecurityToken SetSecurityToken UseDefaultSecurityToken
 Function: New Call NewInstance GetName SetName GetScriptLineNumber GetScriptColumnNumber ScriptId
 FunctionCallbackInfo: GetIsolate Data NewTarget This Get Length IsConstructCall GetReturnValue
 PropertyCallbackInfo: GetIsolate Data Holder GetReturnValue ShouldThrowOnError
@@ -77,14 +80,17 @@ TryCatch: HasCaught CanContinue HasTerminated Exception StackTrace Message Reset
 Exception: RangeError ReferenceError SyntaxError TypeError Error CreateMessage GetStackTrace
   CaptureStackTrace
 Message: Get GetSourceLine GetScriptResourceName GetLineNumber GetStackTrace GetStartPosition
-  GetEndPosition GetStartColumn GetEndColumn
+  GetEndPosition GetStartColumn GetEndColumn GetWasmFunctionIndex ErrorLevel IsSharedCrossOrigin
+  IsOpaque
 StackTrace: CurrentStackTrace GetFrameCount GetFrame
 StackFrame: GetLineNumber GetColumn GetScriptId GetScriptName GetFunctionName IsEval IsConstructor
+  GetScriptNameOrSourceURL GetScriptSource GetScriptSourceMappingURL IsWasm IsUserJavaScript
 Script: GetUnboundScript ScriptId Run
 UnboundScript: BindToCurrentContext ScriptId
 Module: GetStatus GetException GetModuleRequests SourceOffsetToLocation GetModuleNamespace
   GetIdentityHash ScriptId Evaluate IsGraphAsync IsSourceTextModule IsSyntheticModule
-  CreateSyntheticModule SetSyntheticModuleExport
+  CreateSyntheticModule SetSyntheticModuleExport HasTopLevelAwait GetUnboundModuleScript
+ScriptCompiler: CachedDataVersionTag
 ModuleRequest: GetSpecifier GetPhase GetSourceOffset GetImportAttributes
 ArrayBuffer: New__with_byte_length ByteLength Detach IsDetachable WasDetached MaybeNew
   IsResizableByUserJavaScript IsImmutable SetDetachKey
@@ -104,6 +110,14 @@ Float32Array: New New__with_shared_buffer
 Float64Array: New New__with_shared_buffer
 BigUint64Array: New New__with_shared_buffer
 BigInt64Array: New New__with_shared_buffer
+ValueSerializer: SetTreatArrayBufferViewsAsHostObjects WriteHeader WriteValue TransferArrayBuffer
+  WriteUint32 WriteUint64 WriteDouble WriteRawBytes
+ValueDeserializer: ReadHeader ReadValue TransferArrayBuffer TransferSharedArrayBuffer
+  SetSupportsLegacyWireFormat ReadUint32 ReadUint64 ReadDouble GetWireFormatVersion
+WasmModuleObject: FromCompiledModule GetCompiledModule Compile
+CompiledWasmModule: DELETE
+WasmMemoryObject: Buffer
+WasmModuleCompilation: OnBytesReceived Abort DELETE
 """
 # The expansion of `EACH_TYPED_ARRAY` in rusty_v8's src/binding.hpp.
 TYPED_ARRAYS = [
@@ -123,13 +137,21 @@ NULLABLE = {
     ("ObjectTemplate__SetAccessorProperty", "getter"), ("ObjectTemplate__SetAccessorProperty", "setter"),
     ("FunctionTemplate__SetAccessorProperty", "getter"),
     ("FunctionTemplate__SetAccessorProperty", "setter"),
+    ("Context__FromSnapshot", "global_object"), ("Context__FromSnapshot", "microtask_queue"),
 }
+for _kind in ("Named", "Indexed"):
+    for _name in ("getter", "setter", "query", "deleter", "enumerator", "definer", "descriptor"):
+        NULLABLE.add((f"ObjectTemplate__Set{_kind}PropertyHandler", _name))
 # Calls that return NULL although the C++ definition does not convert a `MaybeLocal`.
 NULL_RESULTS = {
     "TryCatch__Exception", "TryCatch__Message", "TryCatch__ReThrow", "Exception__GetStackTrace",
     "StackFrame__GetScriptName", "StackFrame__GetFunctionName", "Message__GetStackTrace", "ArrayBufferView__Buffer",
-    "Object__PreviewEntries", "String__Concat", "bv8_script_compile", "bv8_module_compile",
-    "bv8_string_new", "StackTrace__CurrentStackTrace", "bv8_backing_store_new",
+    "Object__PreviewEntries", "String__Concat", "bv8_compile", "bv8_string_new",
+    "StackFrame__GetScriptNameOrSourceURL", "StackFrame__GetScriptSource",
+    "StackFrame__GetScriptSourceMappingURL", "bv8_weak_get", "bv8_create_code_cache",
+    "bv8_isolate_create_blob", "bv8_property_descriptor_value", "bv8_property_descriptor_get",
+    "bv8_property_descriptor_set",
+    "StackTrace__CurrentStackTrace", "bv8_backing_store_new",
 }
 SCALARS = {
     "bool": "bool", "int": "i32", "int32_t": "i32", "uint32_t": "u32", "int64_t": "i64",
@@ -139,7 +161,7 @@ ENUMS = {
     "MicrotasksPolicy", "KeyCollectionMode", "PropertyFilter", "IndexFilter", "KeyConversionMode",
     "PropertyAttribute", "IntegrityLevel", "ConstructorBehavior", "SideEffectType",
     "RegExp::Flags", "Promise::PromiseState", "Module::Status", "ModuleImportPhase",
-    "Isolate::GarbageCollectionType", "Intrinsic", "BackingStoreInitializationMode",
+    "Isolate::GarbageCollectionType", "PropertyHandlerFlags", "Intrinsic", "BackingStoreInitializationMode",
 }
 STRUCTS = {
     "HandleScope": "HandleScopeBuffer", "ReturnValue<Value>": "ReturnSlot", "Location": "Location",
@@ -151,6 +173,11 @@ HANDLES = {
     "Isolate": "IsolatePtr", "TryCatch": "TryCatchPtr",
     "FunctionCallbackInfo<Value>": "FunctionCallbackInfo", "Annex": "AnnexPtr",
     "PropertyCallbackInfo<Value>": "PropertyCallbackInfo", "StoreRef": "BackingStorePtr",
+    "Bytes": "BytesPtr", "Weak": "WeakPtr", "PropertyDescriptor": "PropertyDescriptorPtr",
+    "WasmStream": "WasmStreamPtr", "CompiledWasmModule": "CompiledWasmModulePtr",
+    "WasmModuleCompilation": "WasmModuleCompilationPtr", "SharedTable": "SharedTablePtr",
+    "Serializer": "SerializerPtr", "Deserializer": "DeserializerPtr",
+    "ValueSerializer": "ValueSerializerPtr", "ValueDeserializer": "ValueDeserializerPtr",
 }
 CALLBACKS = {
     "FunctionCallback": "std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>",
@@ -161,13 +188,40 @@ CALLBACKS = {
         "std.ffi.CFn<fn(v8.Raw, v8.Raw) -> Option<v8.Raw>>",
     "ResolveModuleCallback":
         "std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>",
+    "PromiseRejectCallback": "std.ffi.CFn<fn(v8.Raw, i32, Option<v8.Raw>) -> ()>",
+    "PromiseHook": "std.ffi.CFn<fn(i32, v8.Raw, v8.Raw) -> ()>",
+    "PrepareStackTraceCallback": "std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>",
+    "HostInitializeImportMetaObjectCallback": "std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw) -> ()>",
+    "HostImportModuleDynamicallyCallback":
+        "std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>",
+    "MessageCallback": "std.ffi.CFn<fn(v8.Raw, v8.Raw) -> ()>",
+    "WasmStreamingCallback": "std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>",
+    "WasmResolutionCallback": "std.ffi.CFn<fn(u64, Option<v8.Raw>, Option<v8.Raw>) -> ()>",
+    "FinalizerCallback": "std.ffi.CFn<fn(v8.IsolatePtr, u64) -> ()>",
+    "GuaranteedFinalizerCallback": "std.ffi.CFn<fn(u64) -> ()>",
+    "DataCloneErrorCallback": "std.ffi.CFn<fn(v8.Raw) -> ()>",
+    "HostObjectCallback": "std.ffi.CFn<fn(v8.SerializerPtr, v8.Raw, u64) -> i32>",
+    "ReadHostObjectCallback": "std.ffi.CFn<fn(v8.DeserializerPtr, u64) -> Option<v8.Raw>>",
 }
+# A property handler is for names or for indexes: `K` is the type of its first parameter.
+for _kind, _key in (("Named", "v8.Raw"), ("Indexed", "u32")):
+    for _name, _parameters, _result in (
+            ("Getter", "K, v8.PropertyCallbackInfo", "v8.Intercepted"),
+            ("Query", "K, v8.PropertyCallbackInfo", "v8.Intercepted"),
+            ("Deleter", "K, v8.PropertyCallbackInfo", "v8.Intercepted"),
+            ("Descriptor", "K, v8.PropertyCallbackInfo", "v8.Intercepted"),
+            ("Setter", "K, v8.Raw, v8.PropertyCallbackInfo", "v8.Intercepted"),
+            ("Definer", "K, v8.PropertyDescriptorPtr, v8.PropertyCallbackInfo", "v8.Intercepted"),
+            ("Enumerator", "v8.PropertyCallbackInfo", "()")):
+        for _version in ("", "V2"):
+            CALLBACKS[f"{_kind}Property{_name}Callback{_version}"] = \
+                f"std.ffi.CFn<fn({_parameters.replace('K', _key)}) -> {_result}>"
 RESERVED = {"self", "type", "name", "data", "key", "value"}
 
 HEADER = '''/// Declarations of rusty_v8's C ABI. Generated by tools/gen-sys.py; do not edit.
 namespace v8
 
-/// The C ABI of V8 and of `src/shim.c`. Provide it at the root of a program: `provide { v8.Sys }`.
+/// The C ABI of V8 and of our C files. Provide it at the root of a program: `provide { v8.Sys }`.
 pub extern service Sys {
 '''
 
@@ -286,7 +340,7 @@ def main():
         raise SystemExit(__doc__)
     binding = pathlib.Path(args[0]).read_text()
     binding += "\n" + expand_macros(binding)
-    shim = (ROOT / "src/shim.c").read_text()
+    shim = "\n".join((ROOT / "src" / f).read_text() for f in ("shim.c", "serializer.c"))
     out = HEADER
     functions = list(FREE)
     group = None

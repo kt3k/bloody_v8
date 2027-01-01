@@ -26,6 +26,61 @@ pub struct AnnexPtr { priv raw: u64 }
 @repr(transparent)
 pub struct BackingStorePtr { priv raw: u64 }
 
+/// Bytes that `src/shim.c` allocated.
+@derive(Copy)
+@repr(transparent)
+pub struct BytesPtr { priv raw: u64 }
+
+/// A weak handle, allocated by `src/shim.c`.
+@derive(Copy)
+@repr(transparent)
+pub struct WeakPtr { priv raw: u64 }
+
+/// A `v8::PropertyDescriptor*`. Only callback signatures mention it.
+@derive(Copy)
+@repr(transparent)
+pub struct PropertyDescriptorPtr { priv raw: u64 }
+
+/// A `v8::WasmStreaming`, allocated by `src/shim.c`.
+@derive(Copy)
+@repr(transparent)
+pub struct WasmStreamPtr { priv raw: u64 }
+
+/// A `v8::CompiledWasmModule*`.
+@derive(Copy)
+@repr(transparent)
+pub struct CompiledWasmModulePtr { priv raw: u64 }
+
+/// A `v8::WasmModuleCompilation*`.
+@derive(Copy)
+@repr(transparent)
+pub struct WasmModuleCompilationPtr { priv raw: u64 }
+
+/// One reference to the table behind `v8.SharedTable`.
+@derive(Copy)
+@repr(transparent)
+pub struct SharedTablePtr { priv raw: u64 }
+
+/// A serializer, allocated by `src/serializer.c`. Only callback signatures mention it.
+@derive(Copy)
+@repr(transparent)
+pub struct SerializerPtr { priv raw: u64 }
+
+/// A deserializer, allocated by `src/serializer.c`. Only callback signatures mention it.
+@derive(Copy)
+@repr(transparent)
+pub struct DeserializerPtr { priv raw: u64 }
+
+/// A `v8::ValueSerializer*`.
+@derive(Copy)
+@repr(transparent)
+pub struct ValueSerializerPtr { priv raw: u64 }
+
+/// A `v8::ValueDeserializer*`.
+@derive(Copy)
+@repr(transparent)
+pub struct ValueDeserializerPtr { priv raw: u64 }
+
 /// The internals of a `v8::ReturnValue`.
 @derive(Copy)
 @repr(transparent)
@@ -119,6 +174,16 @@ priv fn wrap<T, C>(s: v8.Scope<C>, raw: v8.Raw) -> v8.Local<T> {
     v8.Local<T> { raw, scope: s.anchor }
 }
 
+/// Makes a handle that V8 gave to a callback usable for as long as `anchor` lives.
+priv fn bind<T>(anchor: v8.Anchor, raw: v8.Raw) -> v8.Local<T> {
+    v8.Local<T> { raw, scope: anchor }
+}
+
+priv fn bind_option<T>(anchor: v8.Anchor, raw: Option<v8.Raw>) -> Option<v8.Local<T>> {
+    let .Some(raw) = raw else { return .None }
+    .Some(bind(anchor, raw))
+}
+
 priv fn wrap_option<T, C>(s: v8.Scope<C>, raw: Option<v8.Raw>) -> Option<v8.Local<T>> {
     let .Some(raw) = raw else { return .None }
     .Some(wrap(s, raw))
@@ -144,4 +209,11 @@ priv fn maybe_bool(code: i32) -> Option<bool> {
         1 => .Some(true)
         _ => .None
     }
+}
+
+/// Copies the bytes and frees the original.
+priv fn take_bytes(ptr: v8.BytesPtr) -> Vec<u8> needs { v8.Sys } {
+    let out = Vec.zeroed_u8(v8.Sys.bv8_bytes_length(ptr))
+    v8.Sys.bv8_bytes_take(ptr, mut out)
+    out
 }

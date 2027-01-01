@@ -23,3 +23,15 @@ pub fn with_context(body: (mut v8.Scope<v8.InContext>) -> () fails E) needs { v8
         s.enter(context, body)?
     }?
 }
+
+/// Whether `code` evaluates to `true`.
+pub fn is_true(s: v8.Scope<v8.InContext>, code: str) -> bool needs { v8.Sys } {
+    let .Some(value) = eval(s, code) else { return false }
+    value.is_true()
+}
+
+/// Sets a property of the global object.
+pub fn set_global<T: v8.IsValue>(s: v8.Scope<v8.InContext>, name: str, value: v8.Local<T>) needs { v8.Sys } {
+    let global = v8.Context.global(s.get_current_context(), s)
+    assert global.set(s, v8.String.new(s, name), value) == .Some(true)
+}

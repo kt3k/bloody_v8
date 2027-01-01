@@ -1,14 +1,8 @@
 /// Contexts, scripts, JSON and exceptions.
 namespace v8
 
-/// Where a script comes from.
-pub struct ScriptOrigin {
-    /// Appears in stack traces.
-    resource_name: v8.Local<v8.String>
-    /// The position of the script in the resource.
-    line_offset: i32 = 0
-    column_offset: i32 = 0
-}
+/// How many values `Context.set_embedder_data` can attach.
+pub const MAX_EMBEDDER_DATA: u64 = 1024
 
 /// Makes a context: a global object with its own set of JavaScript built-ins.
 pub fn Context.new<C>(s: v8.Scope<C>) -> v8.Local<v8.Context> needs { v8.Sys } {
@@ -23,6 +17,19 @@ pub fn Context.from_template<C>(s: v8.Scope<C>, global_template: v8.Local<v8.Obj
 /// The global object: `globalThis` in JavaScript.
 pub fn Context.global<C>(c: v8.Local<v8.Context>, s: v8.Scope<C>) -> v8.Local<v8.Object> needs { v8.Sys } {
     wrap(s, v8.Sys.context_global(c.raw))
+}
+
+/// A value that the program attached to the context. `undefined` if it did not.
+pub fn Context.get_embedder_data<C>(c: v8.Local<v8.Context>, s: v8.Scope<C>, index: u64) -> v8.Local<v8.Value> needs { v8.Sys } {
+    assert index < v8.MAX_EMBEDDER_DATA
+    if index >= v8.Sys.context_get_number_of_embedder_data_fields(c.raw).to_u64() { return wrap(s, v8.Sys.undefined(s.isolate)) }
+    wrap(s, v8.Sys.context_get_embedder_data(c.raw, index.to_i32()))
+}
+
+/// Attaches a value to the context. Traps unless `index` is less than `v8.MAX_EMBEDDER_DATA`.
+pub fn Context.set_embedder_data<T: v8.IsValue>(c: v8.Local<v8.Context>, index: u64, value: v8.Local<T>) needs { v8.Sys } {
+    assert index < v8.MAX_EMBEDDER_DATA
+    v8.Sys.context_set_embedder_data(c.raw, index.to_i32(), value.raw)
 }
 
 /// Contexts with the same token can use each other's objects.
@@ -49,12 +56,14 @@ pub fn Scope.get_entered_or_microtask_context(s: v8.Scope<v8.InContext>) -> v8.L
 
 /// Compiles a script. `.None` means a syntax error, which JavaScript throws.
 pub fn Script.compile(s: v8.Scope<v8.InContext>, source: v8.Local<v8.String>) -> Option<v8.Local<v8.Script>> needs { v8.Sys } {
-    wrap_option(s, v8.Sys.bv8_script_compile(here(s), source.raw, .None, 0, 0))
+    let src = v8.Source { source_string: source }
+    v8.ScriptCompiler.compile(s, mut src, .NoCompileOptions)
 }
 
 /// As `Script.compile`, with a name and position for stack traces.
 pub fn Script.compile_with_origin(s: v8.Scope<v8.InContext>, source: v8.Local<v8.String>, origin: v8.ScriptOrigin) -> Option<v8.Local<v8.Script>> needs { v8.Sys } {
-    wrap_option(s, v8.Sys.bv8_script_compile(here(s), source.raw, .Some(origin.resource_name.raw), origin.line_offset, origin.column_offset))
+    let src = v8.Source { source_string: source, origin: .Some(origin) }
+    v8.ScriptCompiler.compile(s, mut src, .NoCompileOptions)
 }
 
 /// Runs the script. `.None` means that it threw an exception.
@@ -157,6 +166,33 @@ pub fn Message.get_end_column(m: v8.Local<v8.Message>) -> i32 needs { v8.Sys } {
     v8.Sys.message_get_end_column(m.raw)
 }
 
+/// The offset in the source, starting at 0.
+pub fn Message.get_start_position(m: v8.Local<v8.Message>) -> i32 needs { v8.Sys } {
+    v8.Sys.message_get_start_position(m.raw)
+}
+
+pub fn Message.get_end_position(m: v8.Local<v8.Message>) -> i32 needs { v8.Sys } {
+    v8.Sys.message_get_end_position(m.raw)
+}
+
+/// The index of the Wasm function, or -1 if this is not about Wasm.
+pub fn Message.get_wasm_function_index(m: v8.Local<v8.Message>) -> i32 needs { v8.Sys } {
+    v8.Sys.message_get_wasm_function_index(m.raw)
+}
+
+/// The severity, as a bit of V8's `MessageErrorLevel`: 8 for an error.
+pub fn Message.error_level(m: v8.Local<v8.Message>) -> i32 needs { v8.Sys } {
+    v8.Sys.message_error_level(m.raw)
+}
+
+pub fn Message.is_shared_cross_origin(m: v8.Local<v8.Message>) -> bool needs { v8.Sys } {
+    v8.Sys.message_is_shared_cross_origin(m.raw)
+}
+
+pub fn Message.is_opaque(m: v8.Local<v8.Message>) -> bool needs { v8.Sys } {
+    v8.Sys.message_is_opaque(m.raw)
+}
+
 pub fn Message.get_stack_trace<C>(m: v8.Local<v8.Message>, s: v8.Scope<C>) -> Option<v8.Local<v8.StackTrace>> needs { v8.Sys } {
     wrap_option(s, v8.Sys.message_get_stack_trace(m.raw))
 }
@@ -192,4 +228,42 @@ pub fn StackFrame.get_script_name<C>(f: v8.Local<v8.StackFrame>, s: v8.Scope<C>)
 
 pub fn StackFrame.get_function_name<C>(f: v8.Local<v8.StackFrame>, s: v8.Scope<C>) -> Option<v8.Local<v8.String>> needs { v8.Sys } {
     wrap_option(s, v8.Sys.stack_frame_get_function_name(f.raw))
+}
+
+/// The name, or else what `//# sourceURL=` says.
+pub fn StackFrame.get_script_name_or_source_url<C>(f: v8.Local<v8.StackFrame>, s: v8.Scope<C>) -> Option<v8.Local<v8.String>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.stack_frame_get_script_name_or_source_url(f.raw))
+}
+
+/// The source of the whole script.
+pub fn StackFrame.get_script_source<C>(f: v8.Local<v8.StackFrame>, s: v8.Scope<C>) -> Option<v8.Local<v8.String>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.stack_frame_get_script_source(f.raw))
+}
+
+/// What `//# sourceMappingURL=` says.
+pub fn StackFrame.get_script_source_mapping_url<C>(f: v8.Local<v8.StackFrame>, s: v8.Scope<C>) -> Option<v8.Local<v8.String>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.stack_frame_get_script_source_mapping_url(f.raw))
+}
+
+pub fn StackFrame.get_script_id(f: v8.Local<v8.StackFrame>) -> i32 needs { v8.Sys } {
+    v8.Sys.stack_frame_get_script_id(f.raw)
+}
+
+/// Whether `eval` compiled the function.
+pub fn StackFrame.is_eval(f: v8.Local<v8.StackFrame>) -> bool needs { v8.Sys } {
+    v8.Sys.stack_frame_is_eval(f.raw)
+}
+
+/// Whether this is a call with `new`.
+pub fn StackFrame.is_constructor(f: v8.Local<v8.StackFrame>) -> bool needs { v8.Sys } {
+    v8.Sys.stack_frame_is_constructor(f.raw)
+}
+
+pub fn StackFrame.is_wasm(f: v8.Local<v8.StackFrame>) -> bool needs { v8.Sys } {
+    v8.Sys.stack_frame_is_wasm(f.raw)
+}
+
+/// Whether the program supplied the function, as opposed to V8.
+pub fn StackFrame.is_user_javascript(f: v8.Local<v8.StackFrame>) -> bool needs { v8.Sys } {
+    v8.Sys.stack_frame_is_user_java_script(f.raw)
 }

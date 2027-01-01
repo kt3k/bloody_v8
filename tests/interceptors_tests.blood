@@ -1,0 +1,507 @@
+// Ported from rusty_v8's tests/test_api.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+extern service Interceptors {
+    @c_symbol("bv8_test_named_get")
+    fn named_get() -> std.ffi.CFn<fn(v8.Raw, v8.PropertyCallbackInfo) -> v8.Intercepted>
+
+    @c_symbol("bv8_test_named_set")
+    fn named_set() -> std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.PropertyCallbackInfo) -> v8.Intercepted>
+
+    @c_symbol("bv8_test_named_query")
+    fn named_query() -> std.ffi.CFn<fn(v8.Raw, v8.PropertyCallbackInfo) -> v8.Intercepted>
+
+    @c_symbol("bv8_test_named_delete")
+    fn named_delete() -> std.ffi.CFn<fn(v8.Raw, v8.PropertyCallbackInfo) -> v8.Intercepted>
+
+    @c_symbol("bv8_test_named_enumerate")
+    fn named_enumerate() -> std.ffi.CFn<fn(v8.PropertyCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_named_define")
+    fn named_define() -> std.ffi.CFn<fn(v8.Raw, v8.PropertyDescriptorPtr, v8.PropertyCallbackInfo) -> v8.Intercepted>
+
+    @c_symbol("bv8_test_named_describe")
+    fn named_describe() -> std.ffi.CFn<fn(v8.Raw, v8.PropertyCallbackInfo) -> v8.Intercepted>
+
+    @c_symbol("bv8_test_indexed_get")
+    fn indexed_get() -> std.ffi.CFn<fn(u32, v8.PropertyCallbackInfo) -> v8.Intercepted>
+
+    @c_symbol("bv8_test_indexed_set")
+    fn indexed_set() -> std.ffi.CFn<fn(u32, v8.Raw, v8.PropertyCallbackInfo) -> v8.Intercepted>
+
+    @c_symbol("bv8_test_indexed_query")
+    fn indexed_query() -> std.ffi.CFn<fn(u32, v8.PropertyCallbackInfo) -> v8.Intercepted>
+
+    @c_symbol("bv8_test_indexed_delete")
+    fn indexed_delete() -> std.ffi.CFn<fn(u32, v8.PropertyCallbackInfo) -> v8.Intercepted>
+
+    @c_symbol("bv8_test_indexed_enumerate")
+    fn indexed_enumerate() -> std.ffi.CFn<fn(v8.PropertyCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_indexed_define")
+    fn indexed_define() -> std.ffi.CFn<fn(u32, v8.PropertyDescriptorPtr, v8.PropertyCallbackInfo) -> v8.Intercepted>
+
+    @c_symbol("bv8_test_indexed_describe")
+    fn indexed_describe() -> std.ffi.CFn<fn(u32, v8.PropertyCallbackInfo) -> v8.Intercepted>
+
+    @c_symbol("bv8_test_indexed_get_times_100")
+    fn indexed_get_times_100() -> std.ffi.CFn<fn(u32, v8.PropertyCallbackInfo) -> v8.Intercepted>
+
+    @c_symbol("bv8_test_record_set")
+    fn record_set() -> std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.PropertyCallbackInfo) -> v8.Intercepted>
+
+    @c_symbol("bv8_test_record_define")
+    fn record_define() -> std.ffi.CFn<fn(v8.Raw, v8.PropertyDescriptorPtr, v8.PropertyCallbackInfo) -> v8.Intercepted>
+
+    @c_symbol("bv8_test_callable_object")
+    fn callable_object() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_throwing_get")
+    fn throwing_get() -> std.ffi.CFn<fn(v8.Raw, v8.PropertyCallbackInfo) -> v8.Intercepted>
+}
+
+fn is_name(s: v8.Scope<v8.InContext>, name: v8.Local<v8.Name>, text: str) -> bool needs { v8.Sys } {
+    name.strict_equals(v8.String.new(s, text))
+}
+
+fn field<T: v8.IsObject>(s: v8.Scope<v8.InContext>, o: v8.Local<T>) -> v8.Local<v8.Value> needs { v8.Sys } {
+    let .Some(data) = o.get_internal_field(s, 0) else { assert false }
+    let .Some(value) = v8.Value.try_from(data) else { assert false }
+    value
+}
+
+fn check_data(args: v8.PropertyCallbackArguments) needs { v8.Sys } {
+    assert args.data().is_undefined()
+    assert !args.should_throw_on_error()
+}
+
+fn descriptor_of(s: v8.Scope<v8.InContext>, value: v8.Local<v8.Value>) -> v8.Local<v8.Object> needs { v8.Sys } {
+    let d = v8.Object.new(s)
+    let _ = d.set(s, v8.String.new(s, "value"), value)
+    for key in ["enumerable", "configurable", "writable"] {
+        let _ = d.set(s, v8.String.new(s, key), v8.Boolean.new(s, true))
+    }
+    d
+}
+
+@c_fn("bv8_test_named_get")
+pub fn named_get_impl(key: v8.Raw, info: v8.PropertyCallbackInfo) -> v8.Intercepted needs { v8.Sys } {
+    v8.named_property_scope(key, info) { s, key, args, rv =>
+        if is_name(s, key, "fallthrough") { return .No }
+        check_data(args)
+        assert is_name(s, key, "key")
+        rv.set(field(s, args.holder()))
+        .Yes
+    }
+}
+
+@c_fn("bv8_test_named_set")
+pub fn named_set_impl(key: v8.Raw, value: v8.Raw, info: v8.PropertyCallbackInfo) -> v8.Intercepted needs { v8.Sys } {
+    v8.named_setter_scope(key, value, info) { s, key, value, args, rv =>
+        if is_name(s, key, "fallthrough") || is_name(s, key, "panicOnGet") { return .No }
+        check_data(args)
+        assert is_name(s, key, "key")
+        assert value.is_int32()
+        assert args.holder().set_internal_field(0, value)
+        rv.set_bool(true)
+        .Yes
+    }
+}
+
+@c_fn("bv8_test_named_query")
+pub fn named_query_impl(key: v8.Raw, info: v8.PropertyCallbackInfo) -> v8.Intercepted needs { v8.Sys } {
+    v8.named_property_scope(key, info) { s, key, args, rv =>
+        if is_name(s, key, "fallthrough") || is_name(s, key, "panicOnGet") { return .No }
+        check_data(args)
+        assert is_name(s, key, "key")
+        rv.set_int32(1) // read-only
+        assert field(s, args.holder()).strict_equals(v8.Integer.new(s, 42))
+        .Yes
+    }
+}
+
+@c_fn("bv8_test_named_delete")
+pub fn named_delete_impl(key: v8.Raw, info: v8.PropertyCallbackInfo) -> v8.Intercepted needs { v8.Sys } {
+    v8.named_property_scope(key, info) { s, key, args, rv =>
+        if is_name(s, key, "fallthrough") { return .No }
+        assert is_name(s, key, "key")
+        assert args.holder().set_internal_field(0, v8.undefined(s))
+        rv.set_bool(true)
+        .Yes
+    }
+}
+
+@c_fn("bv8_test_named_enumerate")
+pub fn named_enumerate_impl(info: v8.PropertyCallbackInfo) needs { v8.Sys } {
+    v8.enumerator_scope(info) { s, args, rv =>
+        check_data(args)
+        assert field(s, args.holder()).strict_equals(v8.Integer.new(s, 42))
+        rv.set(v8.Array.new_with_elements(s, [v8.String.new(s, "key").to_value()]))
+    }
+}
+
+@c_fn("bv8_test_named_define")
+pub fn named_define_impl(key: v8.Raw, descriptor: v8.PropertyDescriptorPtr, info: v8.PropertyCallbackInfo) -> v8.Intercepted needs { v8.Sys } {
+    v8.named_definer_scope(key, descriptor, info) { s, key, d, args, rv =>
+        if is_name(s, key, "fallthrough") { return .No }
+        assert is_name(s, key, "key")
+        assert d.enumerable == .Some(true) && d.configurable == .Some(true) && d.writable == .Some(true)
+        assert d.get is .None && d.set is .None
+        let .Some(value) = d.value else { assert false }
+        assert value.is_int32()
+        assert args.holder().set_internal_field(0, value)
+        rv.set_bool(true)
+        .Yes
+    }
+}
+
+@c_fn("bv8_test_named_describe")
+pub fn named_describe_impl(key: v8.Raw, info: v8.PropertyCallbackInfo) -> v8.Intercepted needs { v8.Sys } {
+    v8.named_property_scope(key, info) { s, key, args, rv =>
+        if is_name(s, key, "fallthrough") { return .No }
+        assert is_name(s, key, "key")
+        rv.set(descriptor_of(s, field(s, args.holder())))
+        .Yes
+    }
+}
+
+@c_fn("bv8_test_indexed_get")
+pub fn indexed_get_impl(index: u32, info: v8.PropertyCallbackInfo) -> v8.Intercepted needs { v8.Sys } {
+    v8.indexed_property_scope(index, info) { s, index, args, rv =>
+        check_data(args)
+        assert index == 37
+        rv.set(field(s, args.holder()))
+        .Yes
+    }
+}
+
+@c_fn("bv8_test_indexed_set")
+pub fn indexed_set_impl(index: u32, value: v8.Raw, info: v8.PropertyCallbackInfo) -> v8.Intercepted needs { v8.Sys } {
+    v8.indexed_setter_scope(index, value, info) { _s, index, value, args, rv =>
+        check_data(args)
+        assert index == 37
+        assert value.is_int32()
+        assert args.holder().set_internal_field(0, value)
+        rv.set_bool(true)
+        .Yes
+    }
+}
+
+@c_fn("bv8_test_indexed_query")
+pub fn indexed_query_impl(index: u32, info: v8.PropertyCallbackInfo) -> v8.Intercepted needs { v8.Sys } {
+    v8.indexed_property_scope(index, info) { _s, index, _args, rv =>
+        if index == 12 { return .No }
+        assert index == 37
+        rv.set_int32(1) // read-only
+        .Yes
+    }
+}
+
+@c_fn("bv8_test_indexed_delete")
+pub fn indexed_delete_impl(index: u32, info: v8.PropertyCallbackInfo) -> v8.Intercepted needs { v8.Sys } {
+    v8.indexed_property_scope(index, info) { _s, index, _args, rv =>
+        assert index == 37
+        rv.set_bool(false)
+        .Yes
+    }
+}
+
+@c_fn("bv8_test_indexed_enumerate")
+pub fn indexed_enumerate_impl(info: v8.PropertyCallbackInfo) needs { v8.Sys } {
+    v8.enumerator_scope(info) { s, args, rv =>
+        check_data(args)
+        assert field(s, args.holder()).strict_equals(v8.Integer.new(s, 42))
+        rv.set(v8.Array.new_with_elements(s, [v8.Integer.new(s, 37).to_value()]))
+    }
+}
+
+@c_fn("bv8_test_indexed_define")
+pub fn indexed_define_impl(index: u32, descriptor: v8.PropertyDescriptorPtr, info: v8.PropertyCallbackInfo) -> v8.Intercepted needs { v8.Sys } {
+    v8.indexed_definer_scope(index, descriptor, info) { _s, index, d, args, rv =>
+        assert index == 37
+        assert d.enumerable is .None && d.configurable is .None && d.writable is .None
+        assert d.get is .None && d.set is .None
+        let .Some(value) = d.value else { assert false }
+        assert args.holder().set_internal_field(0, value)
+        rv.set_bool(true)
+        .Yes
+    }
+}
+
+@c_fn("bv8_test_indexed_describe")
+pub fn indexed_describe_impl(index: u32, info: v8.PropertyCallbackInfo) -> v8.Intercepted needs { v8.Sys } {
+    v8.indexed_property_scope(index, info) { s, index, args, rv =>
+        assert index == 37
+        rv.set(descriptor_of(s, field(s, args.holder())))
+        .Yes
+    }
+}
+
+@c_fn("bv8_test_indexed_get_times_100")
+pub fn indexed_get_times_100_impl(index: u32, info: v8.PropertyCallbackInfo) -> v8.Intercepted needs { v8.Sys } {
+    v8.indexed_property_scope(index, info) { _s, index, _args, rv =>
+        rv.set_uint32(index * 100)
+        .Yes
+    }
+}
+
+@c_fn("bv8_test_record_set")
+pub fn record_set_impl(key: v8.Raw, value: v8.Raw, info: v8.PropertyCallbackInfo) -> v8.Intercepted needs { v8.Sys } {
+    v8.named_setter_scope(key, value, info) { _s, _key, _value, args, _rv =>
+        let .Some(log) = v8.Array.try_from(args.data()) else { assert false }
+        let _ = log.set_index(_s, 0, v8.Boolean.new(_s, true))
+        .No
+    }
+}
+
+@c_fn("bv8_test_record_define")
+pub fn record_define_impl(key: v8.Raw, descriptor: v8.PropertyDescriptorPtr, info: v8.PropertyCallbackInfo) -> v8.Intercepted needs { v8.Sys } {
+    v8.named_definer_scope(key, descriptor, info) { s, _key, _d, args, _rv =>
+        let .Some(log) = v8.Array.try_from(args.data()) else { assert false }
+        let _ = log.set_index(s, 1, v8.Boolean.new(s, true))
+        .No
+    }
+}
+
+@c_fn("bv8_test_callable_object")
+pub fn callable_object_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { s, args, rv =>
+        assert args.data().strict_equals(v8.String.new(s, "data"))
+        rv.set_int32(42)
+    }
+}
+
+@c_fn("bv8_test_throwing_get")
+pub fn throwing_get_impl(key: v8.Raw, info: v8.PropertyCallbackInfo) -> v8.Intercepted needs { v8.Sys } {
+    v8.named_property_scope(key, info) { s, _key, _args, _rv =>
+        s.throw_exception(v8.String.new(s, "get"))
+        .Yes
+    }
+}
+
+/// Makes the global variable `obj` from a template with one internal field, which holds 42.
+fn make_obj(s: v8.Scope<v8.InContext>, t: v8.Local<v8.ObjectTemplate>) -> v8.Local<v8.Object> needs { v8.Sys } {
+    let .Some(obj) = v8.ObjectTemplate.new_instance(t, s) else { assert false }
+    assert obj.set_internal_field(0, v8.Integer.new(s, 42))
+    set_global(s, "obj", obj)
+    obj
+}
+
+fn named(s: v8.Scope<v8.InContext>, c: v8.NamedPropertyHandlerConfiguration) -> v8.Local<v8.Object> needs { v8.Sys } {
+    let t = v8.ObjectTemplate.new(s)
+    v8.ObjectTemplate.set_internal_field_count(t, 1)
+    v8.ObjectTemplate.set_named_property_handler(t, c)
+    make_obj(s, t)
+}
+
+fn indexed(s: v8.Scope<v8.InContext>, c: v8.IndexedPropertyHandlerConfiguration) -> v8.Local<v8.Object> needs { v8.Sys } {
+    let t = v8.ObjectTemplate.new(s)
+    v8.ObjectTemplate.set_internal_field_count(t, 1)
+    v8.ObjectTemplate.set_indexed_property_handler(t, c)
+    make_obj(s, t)
+}
+
+test "object_template_set_named_property_handler" {
+    provide { v8.Sys, Interceptors } {
+        with_context { s =>
+            // Lone getter
+            let obj = named(s, .{ getter: .Some(Interceptors.named_get()) })
+            assert is_true(s, "obj.key === 42")
+            assert is_true(s, "obj.fallthrough === undefined")
+            assert is_true(s, "obj.fallthrough = 'a'; obj.fallthrough === 'a'")
+            assert field(s, obj).strict_equals(v8.Integer.new(s, 42))
+
+            // Getter + setter + deleter
+            let obj = named(s, .{
+                getter: .Some(Interceptors.named_get())
+                setter: .Some(Interceptors.named_set())
+                deleter: .Some(Interceptors.named_delete())
+            })
+            assert eval(s, "obj.key = 9") is .Some(_)
+            assert field(s, obj).strict_equals(v8.Integer.new(s, 9))
+            assert is_true(s, "delete obj.key")
+            assert field(s, obj).is_undefined()
+            assert is_true(s, "delete obj.key")
+            assert is_true(s, "obj.fallthrough = 'a'; obj.fallthrough === 'a'")
+            assert field(s, obj).is_undefined()
+            assert is_true(s, "delete obj.fallthrough")
+            assert is_true(s, "obj.fallthrough === undefined")
+
+            // Query
+            let _ = named(s, .{ query: .Some(Interceptors.named_query()) })
+            assert is_true(s, "'key' in obj")
+            assert is_true(s, "!('fallthrough' in obj)")
+            assert eval(s, "obj.fallthrough = 'a'") is .Some(_)
+            assert is_true(s, "'fallthrough' in obj")
+
+            // Enumerator
+            let _ = named(s, .{ enumerator: .Some(Interceptors.named_enumerate()) })
+            assert is_true(s, "Object.keys(obj).join() === 'key'")
+            assert eval(s, "obj.fallthrough = 'a'") is .Some(_)
+            assert is_true(s, "Object.keys(obj).length === 2")
+
+            // Definer
+            let obj = named(s, .{ definer: .Some(Interceptors.named_define()) })
+            assert eval(s, "Object.defineProperty(obj, 'key', { value: 9, enumerable: true, configurable: true, writable: true })") is .Some(_)
+            assert field(s, obj).strict_equals(v8.Integer.new(s, 9))
+            assert is_true(s, "Object.defineProperty(obj, 'fallthrough', { value: 'a' }); obj.fallthrough === 'a'")
+
+            // Descriptor
+            let _ = named(s, .{ descriptor: .Some(Interceptors.named_describe()) })
+            assert is_true(s, "d = Object.getOwnPropertyDescriptor(obj, 'key'); d.value === 42 && d.enumerable && d.configurable && d.writable")
+            assert is_true(s, "Object.getOwnPropertyDescriptor(obj, 'fallthrough') === undefined")
+
+            // Getter + setter + query, non-masking
+            let _ = named(s, .{
+                getter: .Some(Interceptors.named_get())
+                setter: .Some(Interceptors.named_set())
+                query: .Some(Interceptors.named_query())
+                flags: .{ non_masking: true }
+            })
+            assert is_true(s, "!('panicOnGet' in obj)")
+            assert eval(s, "obj.panicOnGet = 'x'") is .Some(_)
+            assert is_true(s, "'panicOnGet' in obj")
+            assert is_true(s, "obj.panicOnGet === 'x'")
+        }
+    }
+}
+
+test "object_template_set_indexed_property_handler" {
+    provide { v8.Sys, Interceptors } {
+        with_context { s =>
+            // Lone getter
+            let _ = indexed(s, .{ getter: .Some(Interceptors.indexed_get()) })
+            assert is_true(s, "obj[37] === 42")
+
+            // Getter + setter + deleter
+            let obj = indexed(s, .{
+                getter: .Some(Interceptors.indexed_get())
+                setter: .Some(Interceptors.indexed_set())
+                deleter: .Some(Interceptors.indexed_delete())
+            })
+            assert eval(s, "obj[37] = 9") is .Some(_)
+            assert field(s, obj).strict_equals(v8.Integer.new(s, 9))
+            assert is_true(s, "!(delete obj[37])")
+
+            // Query
+            let _ = indexed(s, .{ query: .Some(Interceptors.indexed_query()) })
+            assert is_true(s, "'37' in obj")
+            assert is_true(s, "!('12' in obj)")
+
+            // Enumerator
+            let _ = indexed(s, .{
+                getter: .Some(Interceptors.indexed_get())
+                enumerator: .Some(Interceptors.indexed_enumerate())
+            })
+            assert is_true(s, "value = -1; for (const i in obj) value = obj[i]; value === 42")
+
+            // Definer
+            let obj = indexed(s, .{ definer: .Some(Interceptors.indexed_define()) })
+            assert eval(s, "Object.defineProperty(obj, 37, { value: 9 })") is .Some(_)
+            assert field(s, obj).strict_equals(v8.Integer.new(s, 9))
+
+            // Descriptor
+            let _ = indexed(s, .{ descriptor: .Some(Interceptors.indexed_describe()) })
+            assert is_true(s, "d = Object.getOwnPropertyDescriptor(obj, 37); d.value === 42 && d.enumerable && d.configurable && d.writable")
+        }
+    }
+}
+
+test "indexed_property_handler_non_masking" {
+    provide { v8.Sys, Interceptors } {
+        with_context { s =>
+            let obj = indexed(s, .{ getter: .Some(Interceptors.indexed_get_times_100()), flags: .{ non_masking: true } })
+            // Without a real element, the interceptor handles the access.
+            assert is_true(s, "obj[5] === 500")
+            // A real element takes priority.
+            assert obj.set_index(s, 5, v8.Integer.new(s, 7)) == .Some(true)
+            assert is_true(s, "obj[5] === 7")
+            assert is_true(s, "obj[3] === 300")
+        }
+    }
+}
+
+test "object_template_set_call_as_function_handler" {
+    provide { v8.Sys, Interceptors } {
+        with_context { s =>
+            let t = v8.ObjectTemplate.new(s)
+            v8.ObjectTemplate.set_call_as_function_handler(t, Interceptors.callable_object(), .Some(v8.String.new(s, "data").to_value()))
+            let object = v8.ObjectTemplate.new_instance(t, s).get()?
+            assert object.is_callable()
+            set_global(s, "callable", object)
+            assert is_true(s, "callable() === 42")
+            assert !v8.Object.new(s).is_callable()
+        }?
+    }
+}
+
+test "context_with_object_template" {
+    provide { v8.Sys, Interceptors } {
+        with_isolate { s =>
+            let context = v8.Context.new(s)
+            s.enter(context) { s =>
+                let log = v8.Array.new(s, 2)
+                let t = v8.ObjectTemplate.new(s)
+                v8.ObjectTemplate.set_named_property_handler(t, .{
+                    definer: .Some(Interceptors.record_define())
+                    setter: .Some(Interceptors.record_set())
+                    data: .Some(log.to_value())
+                    flags: .{ non_masking: true, has_no_side_effect: true }
+                })
+                let inner = v8.Context.from_template(s, t)
+                s.enter(inner) { s =>
+                    assert eval(s, "Object.defineProperty(globalThis, 'key', { value: 9, enumerable: true, configurable: true, writable: true })") is .Some(_)
+                }
+                assert log.get_index(s, 0).get()?.is_true()
+                assert log.get_index(s, 1).get()?.is_true()
+            }?
+        }?
+    }
+}
+
+fn check_define(mut s: v8.Scope<v8.NoContext>, writable: Option<bool>, with_value: bool, expected: str) needs { v8.Sys } {
+    let context = v8.Context.new(s)
+    s.enter(context) { s =>
+        let value: Option<v8.Local<v8.Value>> = if with_value { .Some(v8.Integer.new(s, 42).to_value()) } else { .None }
+        let d = v8.PropertyDescriptor { value, writable, configurable: .Some(true), enumerable: .Some(false) }
+        assert v8.Context.global(context, s).define_property(s, v8.String.new(s, "g"), d) == .Some(true)
+        let .Some(actual) = eval(s, "d = Object.getOwnPropertyDescriptor(globalThis, 'g'); [d.configurable, d.enumerable, d.writable].toString()") else { assert false }
+        assert actual.strict_equals(v8.String.new(s, expected))
+    }
+}
+
+test "object_define_property" {
+    provide { v8.Sys } {
+        with_isolate { s =>
+            check_define(mut s, .None, false, "true,false,false")
+            check_define(mut s, .Some(true), true, "true,false,true")
+            check_define(mut s, .None, true, "true,false,false")
+        }
+    }
+}
+
+// Ours.
+test "define_property with accessors and failures" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let o = v8.Object.new(s)
+            let key = v8.String.new(s, "x")
+            let get = eval(s, "() => 7").get()?
+            assert o.define_property(s, key, .{ get: .Some(get) }) == .Some(true)
+            assert o.get(s, key).get()?.strict_equals(v8.Integer.new(s, 7))
+            // It is not configurable.
+            assert o.define_property(s, key, .{ value: .Some(get) }) == .Some(false)
+        }?
+    }
+}
+
+// Ours.
+test "an interceptor that throws" {
+    provide { v8.Sys, Interceptors } {
+        with_context { s =>
+            let _ = named(s, .{ getter: .Some(Interceptors.throwing_get()) })
+            assert is_true(s, "try { obj.x; false } catch (e) { e === 'get' }")
+        }
+    }
+}

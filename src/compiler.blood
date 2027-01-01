@@ -1,0 +1,135 @@
+/// Compilation with an origin, options and a code cache.
+///
+/// A code cache holds the result of compiling a source. With it, V8 compiles the same source again
+/// much faster, in this or another process.
+namespace v8
+
+/// Where a script comes from.
+@derive(Copy)
+pub struct ScriptOrigin {
+    /// Appears in stack traces.
+    resource_name: v8.Local<v8.Value>
+    /// The position of the script in the resource.
+    line_offset: i32 = 0
+    column_offset: i32 = 0
+    /// Data of the program. A callback for `import()` receives it.
+    host_defined_options: Option<v8.Local<v8.PrimitiveArray>> = .None
+}
+
+/// A source to compile.
+pub struct Source {
+    source_string: v8.Local<v8.String>
+    origin: Option<v8.ScriptOrigin> = .None
+    /// A code cache. V8 rejects it if it is for another source or version of V8. But V8 does not
+    /// detect every change to the bytes, so never use a cache that someone else could have altered.
+    cached_data: Option<Vec<u8>> = .None
+    /// Whether the last compilation rejected `cached_data`.
+    cached_data_rejected: bool = false
+}
+
+/// How to compile.
+@derive(Copy, Eq, Show)
+pub enum CompileOptions {
+    /// Compile each function when it is first called.
+    NoCompileOptions
+    /// Use `Source.cached_data`.
+    ConsumeCodeCache
+    /// Compile all functions now.
+    EagerCompile
+}
+
+/// The functions that compile a `Source`.
+pub struct ScriptCompiler { priv marker: u8 }
+
+priv fn compile_source(
+    s: v8.Scope<v8.InContext>,
+    kind: i32,
+    mut source: v8.Source,
+    arguments: [v8.Raw],
+    extensions: [v8.Raw],
+    options: v8.CompileOptions,
+) -> Option<v8.Raw> needs { v8.Sys } {
+    let name: Option<v8.Raw> = match source.origin {
+        .Some(o) => .Some(o.resource_name.raw)
+        .None => .None
+    }
+    let host_options: Option<v8.Raw> = match source.origin {
+        .Some(o) => raw_option(o.host_defined_options)
+        .None => .None
+    }
+    let line: i32 = match source.origin { .Some(o) => o.line_offset, .None => 0 }
+    let column: i32 = match source.origin { .Some(o) => o.column_offset, .None => 0 }
+    let code = match options {
+        .NoCompileOptions => 0
+        .ConsumeCodeCache => 1
+        .EagerCompile => 2
+    }
+    let cache: Vec<u8> = match source.cached_data {
+        .Some(bytes) => if options == .ConsumeCodeCache { bytes.clone() } else { [] }
+        .None => []
+    }
+    // V8 ends the process if it should consume a cache and there is none.
+    assert options != .ConsumeCodeCache || cache.len() > 0
+    assert cache.len() <= 2_147_483_647
+    let rejected = false
+    let result = v8.Sys.bv8_compile(
+        kind, here(s), s.isolate, source.source_string.raw, name, line, column, host_options, cache, code,
+        mut rejected, arguments, arguments.len(), extensions, extensions.len(),
+    )
+    source.cached_data_rejected = rejected
+    result
+}
+
+/// Compiles a script. `.None` means a syntax error, which JavaScript throws.
+pub fn ScriptCompiler.compile(s: v8.Scope<v8.InContext>, mut source: v8.Source, options: v8.CompileOptions) -> Option<v8.Local<v8.Script>> needs { v8.Sys } {
+    wrap_option(s, compile_source(s, 0, mut source, [], [], options))
+}
+
+/// Compiles a script that can run in any context.
+pub fn ScriptCompiler.compile_unbound_script(s: v8.Scope<v8.InContext>, mut source: v8.Source, options: v8.CompileOptions) -> Option<v8.Local<v8.UnboundScript>> needs { v8.Sys } {
+    wrap_option(s, compile_source(s, 1, mut source, [], [], options))
+}
+
+pub fn ScriptCompiler.compile_module(s: v8.Scope<v8.InContext>, mut source: v8.Source, options: v8.CompileOptions) -> Option<v8.Local<v8.Module>> needs { v8.Sys } {
+    wrap_option(s, compile_source(s, 2, mut source, [], [], options))
+}
+
+/// Compiles the source as the body of a function with the given parameter names. The body sees the
+/// properties of `context_extensions` as variables, as in a `with` statement.
+pub fn ScriptCompiler.compile_function(
+    s: v8.Scope<v8.InContext>,
+    mut source: v8.Source,
+    arguments: [v8.Local<v8.String>],
+    context_extensions: [v8.Local<v8.Object>],
+    options: v8.CompileOptions,
+) -> Option<v8.Local<v8.Function>> needs { v8.Sys } {
+    let names = raws(arguments)
+    let extensions = raws(context_extensions)
+    wrap_option(s, compile_source(s, 3, mut source, names, extensions, options))
+}
+
+/// Identifies the version and flags of V8 that a code cache depends on.
+pub fn ScriptCompiler.cached_data_version_tag() -> u32 needs { v8.Sys } {
+    v8.Sys.script_compiler_cached_data_version_tag()
+}
+
+/// Makes a code cache. It includes the functions that V8 has compiled so far.
+pub fn UnboundScript.create_code_cache(l: v8.Local<v8.UnboundScript>) -> Option<Vec<u8>> needs { v8.Sys } {
+    code_cache(1, l.raw)
+}
+
+/// Makes a code cache for the module.
+pub fn UnboundModuleScript.create_code_cache(l: v8.Local<v8.UnboundModuleScript>) -> Option<Vec<u8>> needs { v8.Sys } {
+    code_cache(2, l.raw)
+}
+
+/// Makes a code cache for a function from `ScriptCompiler.compile_function`. V8 ends the process for
+/// any other function.
+pub fn Function.create_code_cache(f: v8.Local<v8.Function>) -> Option<Vec<u8>> needs { v8.Sys } {
+    code_cache(3, f.raw)
+}
+
+priv fn code_cache(kind: i32, raw: v8.Raw) -> Option<Vec<u8>> needs { v8.Sys } {
+    let .Some(bytes) = v8.Sys.bv8_create_code_cache(kind, raw) else { return .None }
+    .Some(take_bytes(bytes))
+}

@@ -82,6 +82,8 @@ pub enum Kind {
     ModuleRequest
     ObjectTemplate
     Private
+    WasmModuleObject
+    WasmMemoryObject
 }
 
 /// Any V8 data, including values and templates.
@@ -706,6 +708,32 @@ pub fn ObjectTemplate.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.L
     checked_cast(handle)
 }
 
+/// The `v8::WasmModuleObject` class.
+pub struct WasmModuleObject { priv marker: u8 }
+
+impl v8.IsData for v8.WasmModuleObject { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.WasmModuleObject { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.WasmModuleObject { fn is_object() -> bool { true } }
+impl v8.HasKind for v8.WasmModuleObject { fn kind() -> v8.Kind { .WasmModuleObject } }
+
+/// Returns the same handle as a `WasmModuleObject`, or `.None` if it is not one.
+pub fn WasmModuleObject.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.WasmModuleObject>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::WasmMemoryObject` class.
+pub struct WasmMemoryObject { priv marker: u8 }
+
+impl v8.IsData for v8.WasmMemoryObject { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.WasmMemoryObject { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.WasmMemoryObject { fn is_object() -> bool { true } }
+impl v8.HasKind for v8.WasmMemoryObject { fn kind() -> v8.Kind { .WasmMemoryObject } }
+
+/// Returns the same handle as a `WasmMemoryObject`, or `.None` if it is not one.
+pub fn WasmMemoryObject.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.WasmMemoryObject>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
 /// The `v8::PrimitiveArray` class.
 pub struct PrimitiveArray { priv marker: u8 }
 
@@ -733,6 +761,10 @@ impl v8.IsData for v8.Signature { fn is_data() -> bool { true } }
 
 /// The `v8::UnboundScript` class.
 pub struct UnboundScript { priv marker: u8 }
+
+
+/// The `v8::UnboundModuleScript` class.
+pub struct UnboundModuleScript { priv marker: u8 }
 
 
 /// The `v8::Message` class.
@@ -796,5 +828,7 @@ priv fn has_kind(raw: v8.Raw, kind: v8.Kind) -> bool needs { v8.Sys } {
         .ModuleRequest => v8.Sys.data_is_module_request(raw)
         .ObjectTemplate => v8.Sys.data_is_object_template(raw)
         .Private => v8.Sys.data_is_private(raw)
+        .WasmModuleObject => v8.Sys.data_is_value(raw) && v8.Sys.value_is_wasm_module_object(raw)
+        .WasmMemoryObject => v8.Sys.data_is_value(raw) && v8.Sys.value_is_wasm_memory_object(raw)
     }
 }

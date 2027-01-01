@@ -16,7 +16,7 @@ test "script_compile_and_run" {
 test "script_origin" {
     provide { v8.Sys } {
         with_context { s =>
-            let origin = v8.ScriptOrigin { resource_name: v8.String.new(s, "foo.js"), line_offset: 4, column_offset: 5 }
+            let origin = v8.ScriptOrigin { resource_name: v8.String.new(s, "foo.js").to_value(), line_offset: 4, column_offset: 5 }
             let script = v8.Script.compile_with_origin(s, v8.String.new(s, "throw new Error('here')"), origin).get()?
             s.try_catch { s, tc =>
                 assert v8.Script.run(script, s) is .None

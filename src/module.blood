@@ -20,7 +20,8 @@ pub fn compile_module<N: v8.IsValue>(
     source: v8.Local<v8.String>,
     resource_name: v8.Local<N>,
 ) -> Option<v8.Local<v8.Module>> needs { v8.Sys } {
-    wrap_option(s, v8.Sys.bv8_module_compile(s.isolate, source.raw, resource_name.raw, 0, 0))
+    let src = v8.Source { source_string: source, origin: .Some(.{ resource_name: resource_name.to_value() }) }
+    v8.ScriptCompiler.compile_module(s, mut src, .NoCompileOptions)
 }
 
 /// Makes a module whose exports `steps` sets. Write the body of `steps` with
@@ -109,6 +110,35 @@ pub fn Module.evaluate(m: v8.Local<v8.Module>, s: v8.Scope<v8.InContext>) -> Opt
 pub fn Module.is_graph_async(m: v8.Local<v8.Module>) -> bool needs { v8.Sys } {
     assert v8.Module.is_linked(m)
     v8.Sys.module_is_graph_async(m.raw)
+}
+
+/// Whether this module itself uses top-level `await`. Traps for a synthetic module.
+pub fn Module.has_top_level_await(m: v8.Local<v8.Module>) -> bool needs { v8.Sys } {
+    assert v8.Module.is_source_text_module(m)
+    v8.Sys.module_has_top_level_await(m.raw)
+}
+
+/// A top-level `await` that still waits although the program has nothing left to do.
+@derive(Copy)
+pub struct StalledTopLevelAwait {
+    module: v8.Local<v8.Module>
+    /// Describes where the `await` is.
+    message: v8.Local<v8.Message>
+}
+
+/// The first of the `await`s that an evaluation of this module waits for, at most 16. Call it after
+/// `Module.evaluate` if the promise stays pending. Traps if the module is not linked yet.
+pub fn Module.get_stalled_top_level_awaits<C>(m: v8.Local<v8.Module>, s: v8.Scope<C>) -> Vec<v8.StalledTopLevelAwait> needs { v8.Sys } {
+    assert v8.Module.is_linked(m)
+    let out: [u64; 32] = [0; 32]
+    let n = v8.Sys.bv8_module_stalled_awaits(m.raw, s.isolate, mut out)
+    [v8.StalledTopLevelAwait { module: wrap(s, v8.Raw { raw: out[2 * i] }), message: wrap(s, v8.Raw { raw: out[2 * i + 1] }) } for i in 0..n / 2]
+}
+
+/// The compiled code, for a code cache. Traps for a synthetic module.
+pub fn Module.get_unbound_module_script<C>(m: v8.Local<v8.Module>, s: v8.Scope<C>) -> v8.Local<v8.UnboundModuleScript> needs { v8.Sys } {
+    assert v8.Module.is_source_text_module(m)
+    wrap(s, v8.Sys.module_get_unbound_module_script(m.raw))
 }
 
 pub fn Module.is_source_text_module(m: v8.Local<v8.Module>) -> bool needs { v8.Sys } {

@@ -12,6 +12,10 @@ pub struct CreateParams {
     initial_heap_bytes: u64 = 0
     /// Heap limit in bytes, or 0 for V8's default.
     max_heap_bytes: u64 = 0
+    /// Starts from a snapshot instead of V8's own.
+    snapshot_blob: Option<v8.StartupData> = .None
+    /// The callbacks and `External` values in the snapshot.
+    external_references: Vec<v8.ExternalReference> = []
 }
 
 /// When V8 runs microtasks.
@@ -39,9 +43,27 @@ pub fn set_flags_from_string(flags: str) -> bool needs { v8.Sys } {
     v8.Sys.bv8_set_flags(flags)
 }
 
-/// Makes an isolate. The first one also initializes V8.
+/// Makes an isolate. The first one also initializes V8. Traps if the snapshot is from another version
+/// of V8.
 pub fn Isolate.new(params: v8.CreateParams) -> v8.Isolate needs { v8.Sys } {
-    v8.Isolate { ptr: v8.Sys.bv8_isolate_new(params.initial_heap_bytes, params.max_heap_bytes) }
+    make_isolate(params, false)
+}
+
+priv fn make_isolate(params: v8.CreateParams, snapshot_creator: bool) -> v8.Isolate needs { v8.Sys } {
+    let references = [r.address for r in params.external_references]
+    let ptr = match params.snapshot_blob {
+        .Some(blob) => {
+            assert blob.is_valid()
+            v8.Sys.bv8_isolate_new(params.initial_heap_bytes, params.max_heap_bytes, snapshot_creator, blob.bytes, references)
+        }
+        .None => v8.Sys.bv8_isolate_new(params.initial_heap_bytes, params.max_heap_bytes, snapshot_creator, [], references)
+    }
+    v8.Isolate { ptr }
+}
+
+priv fn take_isolate(move isolate: v8.Isolate) -> v8.IsolatePtr {
+    let v8.Isolate { ptr } = move isolate
+    ptr
 }
 
 /// Frees the isolate and its heap.
@@ -64,6 +86,16 @@ pub fn Isolate.pump_message_loop(mut isolate: v8.Isolate) -> bool needs { v8.Sys
     let ran = v8.Sys.bv8_pump_message_loop(isolate.ptr)
     v8.Sys.isolate_exit(isolate.ptr)
     ran
+}
+
+/// Like `Isolate.pump_message_loop`, from inside a scope.
+pub fn Scope.pump_message_loop<C>(s: v8.Scope<C>) -> bool needs { v8.Sys } {
+    v8.Sys.bv8_pump_message_loop(s.isolate)
+}
+
+/// Whether V8 is still working on a task in the background, such as a Wasm compilation.
+pub fn Scope.has_pending_background_tasks<C>(s: v8.Scope<C>) -> bool needs { v8.Sys } {
+    v8.Sys.isolate_has_pending_background_tasks(s.isolate)
 }
 
 pub fn Scope.get_microtasks_policy<C>(s: v8.Scope<C>) -> v8.MicrotasksPolicy needs { v8.Sys } {
@@ -105,6 +137,17 @@ pub fn Scope.cancel_terminate_execution<C>(s: v8.Scope<C>) needs { v8.Sys } {
 /// Asks V8 to free as much memory as it can.
 pub fn Scope.low_memory_notification<C>(s: v8.Scope<C>) needs { v8.Sys } {
     v8.Sys.isolate_low_memory_notification(s.isolate)
+}
+
+/// Allows V8 to collect the objects that a `WeakRef` was read or made for. V8 does this by itself
+/// after microtasks, unless the policy is `Explicit`.
+pub fn Scope.clear_kept_objects<C>(s: v8.Scope<C>) needs { v8.Sys } {
+    v8.Sys.isolate_clear_kept_objects(s.isolate)
+}
+
+/// Collects all garbage. Traps unless the flag `--expose_gc` is set.
+pub fn Scope.request_garbage_collection_for_testing<C>(s: v8.Scope<C>) needs { v8.Sys } {
+    v8.Sys.isolate_request_garbage_collection_for_testing(s.isolate, 0)
 }
 
 priv fn policy_from(code: i32) -> v8.MicrotasksPolicy {

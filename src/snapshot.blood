@@ -1,0 +1,111 @@
+/// Snapshots: a heap saved as bytes, from which an isolate starts faster.
+namespace v8
+
+/// A snapshot, from `Isolate.create_blob`. Only the same version of V8 can use it.
+pub struct StartupData {
+    /// What to store in a file. V8 trusts these bytes, so never use some that others could alter.
+    bytes: Vec<u8>
+}
+
+/// What happens to compiled functions in a snapshot.
+@derive(Copy, Eq, Show)
+pub enum FunctionCodeHandling {
+    /// Leave them out, for a smaller snapshot.
+    Clear
+    Keep
+}
+
+/// The address of a callback, or the value of an `External`.
+///
+/// A snapshot cannot contain addresses. It refers to an entry of `CreateParams.external_references`
+/// instead. So give each isolate the same list: the one that makes the snapshot and those that use it.
+@derive(Copy)
+pub struct ExternalReference { priv address: u64 }
+
+pub fn ExternalReference.function(callback: std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>) -> v8.ExternalReference needs { v8.Sys } {
+    .{ address: v8.Sys.bv8_address_of_function(callback) }
+}
+
+pub fn ExternalReference.getter(callback: std.ffi.CFn<fn(v8.Raw, v8.PropertyCallbackInfo) -> ()>) -> v8.ExternalReference needs { v8.Sys } {
+    .{ address: v8.Sys.bv8_address_of_getter(callback) }
+}
+
+pub fn ExternalReference.setter(callback: std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.PropertyCallbackInfo) -> ()>) -> v8.ExternalReference needs { v8.Sys } {
+    .{ address: v8.Sys.bv8_address_of_setter(callback) }
+}
+
+/// For the value of an `External`. It must not be 0.
+pub fn ExternalReference.external(value: u64) -> v8.ExternalReference {
+    assert value != 0
+    .{ address: value }
+}
+
+/// Whether this version of V8 made the snapshot.
+pub fn StartupData.is_valid(d: v8.StartupData) -> bool needs { v8.Sys } {
+    v8.Sys.bv8_startup_data_is_valid(d.bytes)
+}
+
+/// Whether V8 can choose a new hash seed when it loads the snapshot.
+pub fn StartupData.can_be_rehashed(d: v8.StartupData) -> bool needs { v8.Sys } {
+    v8.Sys.bv8_startup_data_can_be_rehashed(d.bytes)
+}
+
+/// Makes an isolate from which `Isolate.create_blob` can make a snapshot. With
+/// `CreateParams.snapshot_blob`, it starts from an existing one.
+pub fn Isolate.snapshot_creator(params: v8.CreateParams) -> v8.Isolate needs { v8.Sys } {
+    make_isolate(params, true)
+}
+
+/// Ends the isolate and makes a snapshot of it. `.None` means that V8 could not make one.
+///
+/// Traps unless `Isolate.snapshot_creator` made the isolate, or if a `Global` or `Weak` of it is
+/// left. V8 ends the process if there was no `Scope.set_default_context`, or if the heap refers to a
+/// callback that is not in `CreateParams.external_references`.
+pub fn Isolate.create_blob(move isolate: v8.Isolate, function_code_handling: v8.FunctionCodeHandling) -> Option<v8.StartupData> needs { v8.Sys } {
+    let ptr = take_isolate(move isolate)
+    assert v8.Sys.bv8_isolate_is_snapshot_creator(ptr)
+    assert v8.Sys.bv8_isolate_handle_count(ptr) == 0
+    let .Some(bytes) = v8.Sys.bv8_isolate_create_blob(ptr, function_code_handling == .Keep) else { return .None }
+    .Some(.{ bytes: take_bytes(bytes) })
+}
+
+/// Chooses what `Context.new` starts from in an isolate that uses the snapshot. Call it once. This
+/// and the functions below trap unless `Isolate.snapshot_creator` made the isolate.
+pub fn Scope.set_default_context<C>(s: v8.Scope<C>, context: v8.Local<v8.Context>) needs { v8.Sys } {
+    assert v8.Sys.bv8_isolate_is_snapshot_creator(s.isolate)
+    v8.Sys.bv8_snapshot_set_default_context(s.isolate, context.raw)
+}
+
+/// Adds another context to the snapshot. Returns its index for `Context.from_snapshot`.
+pub fn Scope.add_context<C>(s: v8.Scope<C>, context: v8.Local<v8.Context>) -> u64 needs { v8.Sys } {
+    assert v8.Sys.bv8_isolate_is_snapshot_creator(s.isolate)
+    v8.Sys.bv8_snapshot_add_context(s.isolate, context.raw)
+}
+
+/// Adds data to the snapshot. Returns its index for `Scope.get_isolate_data_from_snapshot_once`.
+pub fn Scope.add_isolate_data<C, T: v8.IsData>(s: v8.Scope<C>, data: v8.Local<T>) -> u64 needs { v8.Sys } {
+    assert v8.Sys.bv8_isolate_is_snapshot_creator(s.isolate)
+    v8.Sys.bv8_snapshot_add_isolate_data(s.isolate, data.raw)
+}
+
+/// Adds data that belongs to `context`. Returns its index for
+/// `Scope.get_context_data_from_snapshot_once`.
+pub fn Scope.add_context_data<C, T: v8.IsData>(s: v8.Scope<C>, context: v8.Local<v8.Context>, data: v8.Local<T>) -> u64 needs { v8.Sys } {
+    assert v8.Sys.bv8_isolate_is_snapshot_creator(s.isolate)
+    v8.Sys.bv8_snapshot_add_context_data(s.isolate, context.raw, data.raw)
+}
+
+/// Makes a context from the one that `Scope.add_context` gave this index.
+pub fn Context.from_snapshot<C>(s: v8.Scope<C>, index: u64) -> Option<v8.Local<v8.Context>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.context_from_snapshot(s.isolate, index, .None, .None))
+}
+
+/// The data that `Scope.add_isolate_data` gave this index. Only the first call returns it.
+pub fn Scope.get_isolate_data_from_snapshot_once<C>(s: v8.Scope<C>, index: u64) -> Option<v8.Local<v8.Data>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.isolate_get_data_from_snapshot_once(s.isolate, index))
+}
+
+/// The data that `Scope.add_context_data` gave this index. Only the first call returns it.
+pub fn Scope.get_context_data_from_snapshot_once(s: v8.Scope<v8.InContext>, index: u64) -> Option<v8.Local<v8.Data>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.context_get_data_from_snapshot_once(here(s), index))
+}

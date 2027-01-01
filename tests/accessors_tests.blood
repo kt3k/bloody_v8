@@ -189,12 +189,6 @@ pub fn throwing_getter_impl(key: v8.Raw, info: v8.PropertyCallbackInfo) needs { 
     }
 }
 
-/// Makes `value` a global variable.
-fn set_global<T: v8.IsValue>(s: v8.Scope<v8.InContext>, name: str, value: v8.Local<T>) needs { v8.Sys } {
-    let global = v8.Context.global(s.get_current_context(), s)
-    assert global.set(s, v8.String.new(s, name), value) == .Some(true)
-}
-
 fn eval_int(s: v8.Scope<v8.InContext>, code: str) -> Option<i32> needs { v8.Sys } {
     let .Some(value) = eval(s, code) else { return .None }
     value.int32_value(s)

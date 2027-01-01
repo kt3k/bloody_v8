@@ -206,6 +206,14 @@ pub fn Local.is_module_namespace_object<T: v8.IsValue>(l: v8.Local<T>) -> bool n
     v8.Sys.value_is_module_namespace_object(l.raw)
 }
 
+pub fn Local.is_wasm_module_object<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_wasm_module_object(l.raw)
+}
+
+pub fn Local.is_wasm_memory_object<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_wasm_memory_object(l.raw)
+}
+
 pub fn Local.is_arguments_object<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
     v8.Sys.value_is_arguments_object(l.raw)
 }

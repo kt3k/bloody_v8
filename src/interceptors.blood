@@ -1,0 +1,259 @@
+/// Callbacks that handle every access to the properties of an object.
+///
+/// A handler is for named properties, whose keys are strings and symbols, or for indexed ones. Each
+/// of its callbacks returns `v8.Intercepted`: whether it handled the access. If not, V8 goes on as if
+/// there were no callback.
+namespace v8
+
+/// Whether a callback handled an access.
+@repr(u32)
+@derive(Copy, Eq, Show)
+pub enum Intercepted {
+    // In the order of `v8::Intercepted`, where yes is 0.
+    Yes
+    No
+}
+
+/// How V8 uses the callbacks of a handler.
+@derive(Copy, Eq, Show)
+pub struct PropertyHandlerFlags {
+    /// Call them only for properties that the object does not have.
+    non_masking: bool = false
+    /// Do not call them for symbols.
+    only_intercept_strings: bool = false
+    /// The getter, query, enumerator and descriptor callbacks change nothing.
+    has_no_side_effect: bool = false
+}
+
+/// The callbacks for named properties. Write the bodies with the function in each description.
+@derive(Copy)
+pub struct NamedPropertyHandlerConfiguration {
+    /// Reads a property: `v8.named_property_scope`.
+    getter: Option<std.ffi.CFn<fn(v8.Raw, v8.PropertyCallbackInfo) -> v8.Intercepted>> = .None
+    /// Writes a property: `v8.named_setter_scope`.
+    setter: Option<std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.PropertyCallbackInfo) -> v8.Intercepted>> = .None
+    /// Sets the attributes of a property as an integer, for `in` and the like: `v8.named_property_scope`.
+    query: Option<std.ffi.CFn<fn(v8.Raw, v8.PropertyCallbackInfo) -> v8.Intercepted>> = .None
+    /// Deletes a property and sets whether that worked: `v8.named_property_scope`.
+    deleter: Option<std.ffi.CFn<fn(v8.Raw, v8.PropertyCallbackInfo) -> v8.Intercepted>> = .None
+    /// Lists the properties: `v8.enumerator_scope`.
+    enumerator: Option<std.ffi.CFn<fn(v8.PropertyCallbackInfo) -> ()>> = .None
+    /// Handles `Object.defineProperty`: `v8.named_definer_scope`.
+    definer: Option<std.ffi.CFn<fn(v8.Raw, v8.PropertyDescriptorPtr, v8.PropertyCallbackInfo) -> v8.Intercepted>> = .None
+    /// Handles `Object.getOwnPropertyDescriptor`: `v8.named_property_scope`.
+    descriptor: Option<std.ffi.CFn<fn(v8.Raw, v8.PropertyCallbackInfo) -> v8.Intercepted>> = .None
+    /// What `PropertyCallbackArguments.data` returns. By default, `undefined`.
+    data: Option<v8.Local<v8.Value>> = .None
+    flags: v8.PropertyHandlerFlags = .{}
+}
+
+/// The callbacks for indexed properties. They correspond to those for named ones.
+@derive(Copy)
+pub struct IndexedPropertyHandlerConfiguration {
+    /// `v8.indexed_property_scope`
+    getter: Option<std.ffi.CFn<fn(u32, v8.PropertyCallbackInfo) -> v8.Intercepted>> = .None
+    /// `v8.indexed_setter_scope`
+    setter: Option<std.ffi.CFn<fn(u32, v8.Raw, v8.PropertyCallbackInfo) -> v8.Intercepted>> = .None
+    /// `v8.indexed_property_scope`
+    query: Option<std.ffi.CFn<fn(u32, v8.PropertyCallbackInfo) -> v8.Intercepted>> = .None
+    /// `v8.indexed_property_scope`
+    deleter: Option<std.ffi.CFn<fn(u32, v8.PropertyCallbackInfo) -> v8.Intercepted>> = .None
+    /// `v8.enumerator_scope`
+    enumerator: Option<std.ffi.CFn<fn(v8.PropertyCallbackInfo) -> ()>> = .None
+    /// `v8.indexed_definer_scope`
+    definer: Option<std.ffi.CFn<fn(u32, v8.PropertyDescriptorPtr, v8.PropertyCallbackInfo) -> v8.Intercepted>> = .None
+    /// `v8.indexed_property_scope`
+    descriptor: Option<std.ffi.CFn<fn(u32, v8.PropertyCallbackInfo) -> v8.Intercepted>> = .None
+    data: Option<v8.Local<v8.Value>> = .None
+    flags: v8.PropertyHandlerFlags = .{}
+}
+
+/// What `Object.defineProperty` takes: a value or accessor functions, and attributes. An absent
+/// field is `.None`.
+@derive(Copy)
+pub struct PropertyDescriptor {
+    value: Option<v8.Local<v8.Value>> = .None
+    get: Option<v8.Local<v8.Value>> = .None
+    set: Option<v8.Local<v8.Value>> = .None
+    writable: Option<bool> = .None
+    enumerable: Option<bool> = .None
+    configurable: Option<bool> = .None
+}
+
+priv fn PropertyHandlerFlags.code(f: v8.PropertyHandlerFlags) -> i32 {
+    let non_masking = if f.non_masking { 1 } else { 0 }
+    let strings = if f.only_intercept_strings { 2 } else { 0 }
+    let pure = if f.has_no_side_effect { 4 } else { 0 }
+    non_masking + strings + pure
+}
+
+/// Handles the accesses to named properties of new instances.
+pub fn ObjectTemplate.set_named_property_handler(t: v8.Local<v8.ObjectTemplate>, configuration: v8.NamedPropertyHandlerConfiguration) needs { v8.Sys } {
+    let c = configuration
+    v8.Sys.object_template_set_named_property_handler(t.raw, c.getter, c.setter, c.query, c.deleter, c.enumerator, c.definer, c.descriptor, raw_option(c.data), c.flags.code())
+}
+
+/// Handles the accesses to indexed properties of new instances.
+pub fn ObjectTemplate.set_indexed_property_handler(t: v8.Local<v8.ObjectTemplate>, configuration: v8.IndexedPropertyHandlerConfiguration) needs { v8.Sys } {
+    let c = configuration
+    v8.Sys.object_template_set_indexed_property_handler(t.raw, c.getter, c.setter, c.query, c.deleter, c.enumerator, c.definer, c.descriptor, raw_option(c.data), c.flags.code())
+}
+
+/// Lets JavaScript call new instances like functions.
+pub fn ObjectTemplate.set_call_as_function_handler(
+    t: v8.Local<v8.ObjectTemplate>,
+    callback: std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>,
+    data: Option<v8.Local<v8.Value>>,
+) needs { v8.Sys } {
+    v8.Sys.object_template_set_call_as_function_handler(t.raw, callback, raw_option(data))
+}
+
+/// `Object.defineProperty` in JavaScript, but returns false where that throws a `TypeError`.
+///
+/// Traps if the descriptor has both a value or `writable` and accessor functions, or if `get` or
+/// `set` is neither a function nor `undefined`.
+pub fn Local.define_property<T: v8.IsObject, K: v8.IsName>(
+    o: v8.Local<T>,
+    s: v8.Scope<v8.InContext>,
+    key: v8.Local<K>,
+    descriptor: v8.PropertyDescriptor,
+) -> Option<bool> needs { v8.Sys } {
+    let d = descriptor
+    let has_accessors = d.get is .Some(_) || d.set is .Some(_)
+    assert !has_accessors || (d.value is .None && d.writable is .None)
+    assert is_accessor_function(d.get) && is_accessor_function(d.set)
+    maybe_bool(v8.Sys.bv8_object_define_property(
+        o.raw, here(s), key.raw, raw_option(d.value), raw_option(d.get), raw_option(d.set),
+        attribute_code(d.writable), attribute_code(d.enumerable), attribute_code(d.configurable),
+    ))
+}
+
+priv fn is_accessor_function(f: Option<v8.Local<v8.Value>>) -> bool needs { v8.Sys } {
+    let .Some(f) = f else { return true }
+    f.is_undefined() || f.is_function()
+}
+
+priv fn attribute_code(attribute: Option<bool>) -> i32 {
+    match attribute {
+        .None => -1
+        .Some(false) => 0
+        .Some(true) => 1
+    }
+}
+
+priv fn attribute_from(code: i32) -> Option<bool> {
+    if code < 0 { .None } else { .Some(code == 1) }
+}
+
+priv fn read_descriptor(anchor: v8.Anchor, d: v8.PropertyDescriptorPtr) -> v8.PropertyDescriptor needs { v8.Sys } {
+    .{
+        value: bind_option(anchor, v8.Sys.bv8_property_descriptor_value(d))
+        get: bind_option(anchor, v8.Sys.bv8_property_descriptor_get(d))
+        set: bind_option(anchor, v8.Sys.bv8_property_descriptor_set(d))
+        writable: attribute_from(v8.Sys.bv8_property_descriptor_writable(d))
+        enumerable: attribute_from(v8.Sys.bv8_property_descriptor_enumerable(d))
+        configurable: attribute_from(v8.Sys.bv8_property_descriptor_configurable(d))
+    }
+}
+
+/// Runs the body of a callback that reads, queries, deletes or describes a named property.
+///
+/// ```blood
+/// @c_fn("app_get")
+/// pub fn get(key: v8.Raw, info: v8.PropertyCallbackInfo) -> v8.Intercepted needs { v8.Sys } {
+///     v8.named_property_scope(key, info) { _s, key, _args, rv =>
+///         if key.is_symbol() { return .No }
+///         rv.set(key)
+///         .Yes
+///     }
+/// }
+/// ```
+pub fn named_property_scope(
+    key: v8.Raw,
+    info: v8.PropertyCallbackInfo,
+    body: (mut v8.Scope<v8.InContext>, v8.Local<v8.Name>, v8.PropertyCallbackArguments, mut v8.ReturnValue) -> v8.Intercepted,
+) -> v8.Intercepted needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let name = bind<v8.Name>(anchor, key)
+    let args = v8.PropertyCallbackArguments { info, anchor }
+    property_scope(info, anchor) { s, rv => body(mut s, name, args, mut rv) }
+}
+
+/// Runs the body of a callback that writes a named property. Set `rv` to false to report that the
+/// write failed.
+pub fn named_setter_scope(
+    key: v8.Raw,
+    value: v8.Raw,
+    info: v8.PropertyCallbackInfo,
+    body: (mut v8.Scope<v8.InContext>, v8.Local<v8.Name>, v8.Local<v8.Value>, v8.PropertyCallbackArguments, mut v8.ReturnValue) -> v8.Intercepted,
+) -> v8.Intercepted needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let name = bind<v8.Name>(anchor, key)
+    let new_value = bind<v8.Value>(anchor, value)
+    let args = v8.PropertyCallbackArguments { info, anchor }
+    property_scope(info, anchor) { s, rv => body(mut s, name, new_value, args, mut rv) }
+}
+
+/// Runs the body of a callback for `Object.defineProperty` with a named property.
+pub fn named_definer_scope(
+    key: v8.Raw,
+    descriptor: v8.PropertyDescriptorPtr,
+    info: v8.PropertyCallbackInfo,
+    body: (mut v8.Scope<v8.InContext>, v8.Local<v8.Name>, v8.PropertyDescriptor, v8.PropertyCallbackArguments, mut v8.ReturnValue) -> v8.Intercepted,
+) -> v8.Intercepted needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let name = bind<v8.Name>(anchor, key)
+    let fields = read_descriptor(anchor, descriptor)
+    let args = v8.PropertyCallbackArguments { info, anchor }
+    property_scope(info, anchor) { s, rv => body(mut s, name, fields, args, mut rv) }
+}
+
+/// Like `named_property_scope`, for an indexed property.
+pub fn indexed_property_scope(
+    index: u32,
+    info: v8.PropertyCallbackInfo,
+    body: (mut v8.Scope<v8.InContext>, u32, v8.PropertyCallbackArguments, mut v8.ReturnValue) -> v8.Intercepted,
+) -> v8.Intercepted needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let args = v8.PropertyCallbackArguments { info, anchor }
+    property_scope(info, anchor) { s, rv => body(mut s, index, args, mut rv) }
+}
+
+/// Like `named_setter_scope`, for an indexed property.
+pub fn indexed_setter_scope(
+    index: u32,
+    value: v8.Raw,
+    info: v8.PropertyCallbackInfo,
+    body: (mut v8.Scope<v8.InContext>, u32, v8.Local<v8.Value>, v8.PropertyCallbackArguments, mut v8.ReturnValue) -> v8.Intercepted,
+) -> v8.Intercepted needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let new_value = bind<v8.Value>(anchor, value)
+    let args = v8.PropertyCallbackArguments { info, anchor }
+    property_scope(info, anchor) { s, rv => body(mut s, index, new_value, args, mut rv) }
+}
+
+/// Like `named_definer_scope`, for an indexed property.
+pub fn indexed_definer_scope(
+    index: u32,
+    descriptor: v8.PropertyDescriptorPtr,
+    info: v8.PropertyCallbackInfo,
+    body: (mut v8.Scope<v8.InContext>, u32, v8.PropertyDescriptor, v8.PropertyCallbackArguments, mut v8.ReturnValue) -> v8.Intercepted,
+) -> v8.Intercepted needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let fields = read_descriptor(anchor, descriptor)
+    let args = v8.PropertyCallbackArguments { info, anchor }
+    property_scope(info, anchor) { s, rv => body(mut s, index, fields, args, mut rv) }
+}
+
+/// Runs the body of a callback that lists properties. It sets `rv` to an array of names, or of
+/// integers for indexed properties. Traps if it sets something other than an array.
+pub fn enumerator_scope(info: v8.PropertyCallbackInfo, body: (mut v8.Scope<v8.InContext>, v8.PropertyCallbackArguments, mut v8.ReturnValue) -> ()) needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let args = v8.PropertyCallbackArguments { info, anchor }
+    let _ = property_scope(info, anchor) { s, rv =>
+        body(mut s, args, mut rv)
+        let result = rv.get(s)
+        assert result.is_undefined() || result.is_array()
+        .Yes
+    }
+}

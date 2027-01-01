@@ -185,6 +185,29 @@ priv fn here(s: v8.Scope<v8.InContext>) -> v8.Raw {
 
 // Callbacks. Each `*_scope` function turns the arguments of a `@c_fn` into safe types.
 
+/// Opens a handle scope for a callback that V8 calls in `context`.
+///
+/// The caller makes the anchor, and from it the handles that it gives to the user's closure. The
+/// compiler assumes that the closure may store them in the scope, so they must outlive it.
+priv fn callback_body<R: ?Discard>(isolate: v8.IsolatePtr, context: v8.Raw, anchor: v8.Anchor, body: (mut v8.Scope<v8.InContext>) -> R) -> R needs { v8.Sys } {
+    let buffer = v8.HandleScopeBuffer { a: 0, b: 0, c: 0 }
+    v8.Sys.handle_scope_construct(mut buffer, isolate)
+    defer v8.Sys.handle_scope_destruct(mut buffer)
+    let s = v8.Scope<v8.InContext> { isolate, context, anchor, open: 0 }
+    defer Scope.end(move s)
+    body(mut s)
+}
+
+/// Like `callback_body`, for a callback that V8 can call in no context at all.
+priv fn callback_body_without_context(isolate: v8.IsolatePtr, anchor: v8.Anchor, body: (mut v8.Scope<v8.NoContext>) -> ()) needs { v8.Sys } {
+    let buffer = v8.HandleScopeBuffer { a: 0, b: 0, c: 0 }
+    v8.Sys.handle_scope_construct(mut buffer, isolate)
+    defer v8.Sys.handle_scope_destruct(mut buffer)
+    let s = v8.Scope<v8.NoContext> { isolate, context: v8.Raw { raw: 0 }, anchor, open: 0 }
+    defer Scope.end(move s)
+    body(mut s)
+}
+
 /// The arguments of a function callback, as V8 passes them.
 @derive(Copy)
 @repr(transparent)
@@ -215,18 +238,12 @@ pub fn callback_scope(
     body: (mut v8.Scope<v8.InContext>, v8.FunctionCallbackArguments, mut v8.ReturnValue) -> (),
 ) needs { v8.Sys } {
     let isolate = v8.Sys.function_callback_info_get_isolate(info)
-    let buffer = v8.HandleScopeBuffer { a: 0, b: 0, c: 0 }
-    v8.Sys.handle_scope_construct(mut buffer, isolate)
-    defer v8.Sys.handle_scope_destruct(mut buffer)
-    let anchor = v8.Anchor { marker: 0 }
-    // Before `s`: the compiler assumes that the body may store a view of these in the scope.
-    let args = v8.FunctionCallbackArguments { info, anchor }
-    let s = v8.Scope<v8.InContext> { isolate, context: v8.Sys.isolate_get_current_context(isolate), anchor, open: 0 }
-    defer Scope.end(move s)
     let slot = v8.Sys.function_callback_info_get_return_value(info)
+    let anchor = v8.Anchor { marker: 0 }
+    let args = v8.FunctionCallbackArguments { info, anchor }
     let rv = v8.ReturnValue { slot: v8.ReturnSlot { slot: slot.raw } }
     defer ReturnValue.end(move rv)
-    body(mut s, args, mut rv)
+    callback_body(isolate, v8.Sys.isolate_get_current_context(isolate), anchor) { s => body(mut s, args, mut rv) }
 }
 
 /// The number of arguments in the call.
@@ -303,6 +320,15 @@ pub struct PropertyCallbackInfo { priv raw: u64 }
 /// What an accessor callback knows besides the property and the value.
 pub struct PropertyCallbackArguments { priv info: v8.PropertyCallbackInfo, priv anchor: view v8.Anchor }
 
+/// What all callbacks for a property have in common. The result matters only to interceptors.
+priv fn property_scope(info: v8.PropertyCallbackInfo, anchor: v8.Anchor, body: (mut v8.Scope<v8.InContext>, mut v8.ReturnValue) -> v8.Intercepted) -> v8.Intercepted needs { v8.Sys } {
+    let isolate = v8.Sys.property_callback_info_get_isolate(info)
+    let slot = v8.Sys.property_callback_info_get_return_value(info)
+    let rv = v8.ReturnValue { slot: v8.ReturnSlot { slot: slot.raw } }
+    defer ReturnValue.end(move rv)
+    callback_body(isolate, v8.Sys.isolate_get_current_context(isolate), anchor) { s => body(mut s, mut rv) }
+}
+
 /// Runs the body of a getter. Leave the value in the `ReturnValue`, or throw an exception.
 ///
 /// ```blood
@@ -316,19 +342,13 @@ pub fn getter_scope(
     info: v8.PropertyCallbackInfo,
     body: (mut v8.Scope<v8.InContext>, v8.Local<v8.Name>, v8.PropertyCallbackArguments, mut v8.ReturnValue) -> (),
 ) needs { v8.Sys } {
-    let isolate = v8.Sys.property_callback_info_get_isolate(info)
-    let buffer = v8.HandleScopeBuffer { a: 0, b: 0, c: 0 }
-    v8.Sys.handle_scope_construct(mut buffer, isolate)
-    defer v8.Sys.handle_scope_destruct(mut buffer)
     let anchor = v8.Anchor { marker: 0 }
-    let name = v8.Local<v8.Name> { raw: key, scope: anchor }
+    let name = bind<v8.Name>(anchor, key)
     let args = v8.PropertyCallbackArguments { info, anchor }
-    let s = v8.Scope<v8.InContext> { isolate, context: v8.Sys.isolate_get_current_context(isolate), anchor, open: 0 }
-    defer Scope.end(move s)
-    let slot = v8.Sys.property_callback_info_get_return_value(info)
-    let rv = v8.ReturnValue { slot: v8.ReturnSlot { slot: slot.raw } }
-    defer ReturnValue.end(move rv)
-    body(mut s, name, args, mut rv)
+    let _ = property_scope(info, anchor) { s, rv =>
+        body(mut s, name, args, mut rv)
+        .Yes
+    }
 }
 
 /// Runs the body of a setter, which gets the property and the new value.
@@ -338,17 +358,14 @@ pub fn setter_scope(
     info: v8.PropertyCallbackInfo,
     body: (mut v8.Scope<v8.InContext>, v8.Local<v8.Name>, v8.Local<v8.Value>, v8.PropertyCallbackArguments) -> (),
 ) needs { v8.Sys } {
-    let isolate = v8.Sys.property_callback_info_get_isolate(info)
-    let buffer = v8.HandleScopeBuffer { a: 0, b: 0, c: 0 }
-    v8.Sys.handle_scope_construct(mut buffer, isolate)
-    defer v8.Sys.handle_scope_destruct(mut buffer)
     let anchor = v8.Anchor { marker: 0 }
-    let name = v8.Local<v8.Name> { raw: key, scope: anchor }
-    let new_value = v8.Local<v8.Value> { raw: value, scope: anchor }
+    let name = bind<v8.Name>(anchor, key)
+    let new_value = bind<v8.Value>(anchor, value)
     let args = v8.PropertyCallbackArguments { info, anchor }
-    let s = v8.Scope<v8.InContext> { isolate, context: v8.Sys.isolate_get_current_context(isolate), anchor, open: 0 }
-    defer Scope.end(move s)
-    body(mut s, name, new_value, args)
+    let _ = property_scope(info, anchor) { s, _rv =>
+        body(mut s, name, new_value, args)
+        .Yes
+    }
 }
 
 /// The object that has the accessor. With inheritance, this is not always the receiver.
@@ -385,22 +402,13 @@ pub fn resolve_module_scope(
     referrer: v8.Raw,
     body: (mut v8.Scope<v8.InContext>, v8.ModuleRequestArguments, mut v8.Escape<v8.Module>) -> (),
 ) -> Option<v8.Raw> needs { v8.Sys } {
-    let isolate = v8.Sys.bv8_isolate_current()
-    let out = v8.Escape<v8.Module> { slot: v8.Sys.bv8_escape_slot(isolate), filled: false }
-    defer Escape.end(move out)
-    let buffer = v8.HandleScopeBuffer { a: 0, b: 0, c: 0 }
-    v8.Sys.handle_scope_construct(mut buffer, isolate)
-    defer v8.Sys.handle_scope_destruct(mut buffer)
     let anchor = v8.Anchor { marker: 0 }
     let request = v8.ModuleRequestArguments {
-        specifier: v8.Local<v8.String> { raw: specifier, scope: anchor }
-        import_attributes: v8.Local<v8.FixedArray> { raw: import_attributes, scope: anchor }
-        referrer: v8.Local<v8.Module> { raw: referrer, scope: anchor }
+        specifier: bind(anchor, specifier)
+        import_attributes: bind(anchor, import_attributes)
+        referrer: bind(anchor, referrer)
     }
-    let s = v8.Scope<v8.InContext> { isolate, context, anchor, open: 0 }
-    defer Scope.end(move s)
-    body(mut s, request, mut out)
-    out.taken()
+    escaping_callback(context, anchor) { s, out => body(mut s, request, mut out) }
 }
 
 /// Runs the body of the evaluation steps of a synthetic module.
@@ -412,16 +420,27 @@ pub fn synthetic_module_scope(
     module: v8.Raw,
     body: (mut v8.Scope<v8.InContext>, v8.Local<v8.Module>, mut v8.Escape<v8.Value>) -> (),
 ) -> Option<v8.Raw> needs { v8.Sys } {
-    let isolate = v8.Sys.bv8_isolate_current()
-    let out = v8.Escape<v8.Value> { slot: v8.Sys.bv8_escape_slot(isolate), filled: false }
-    defer Escape.end(move out)
-    let buffer = v8.HandleScopeBuffer { a: 0, b: 0, c: 0 }
-    v8.Sys.handle_scope_construct(mut buffer, isolate)
-    defer v8.Sys.handle_scope_destruct(mut buffer)
     let anchor = v8.Anchor { marker: 0 }
-    let handle = v8.Local<v8.Module> { raw: module, scope: anchor }
-    let s = v8.Scope<v8.InContext> { isolate, context, anchor, open: 0 }
-    defer Scope.end(move s)
-    body(mut s, handle, mut out)
+    let handle = bind<v8.Module>(anchor, module)
+    escaping_callback(context, anchor) { s, out => body(mut s, handle, mut out) }
+}
+
+/// Runs the body of a callback that returns a handle or throws.
+///
+/// V8 assumes that an empty result comes with an exception, and can crash without one. So this
+/// throws an `Error` if the body did neither.
+priv fn escaping_callback<T>(context: v8.Raw, anchor: v8.Anchor, body: (mut v8.Scope<v8.InContext>, mut v8.Escape<T>) -> ()) -> Option<v8.Raw> needs { v8.Sys } {
+    let isolate = v8.Sys.bv8_isolate_current()
+    let out = v8.Escape<T> { slot: v8.Sys.bv8_escape_slot(isolate), filled: false }
+    defer Escape.end(move out)
+    callback_body(isolate, context, anchor) { s =>
+        let threw = s.try_catch { s, tc =>
+            body(mut s, mut out)
+            tc.rethrow()
+        }
+        if !threw && !out.filled {
+            s.throw_exception(v8.error(s, v8.String.new(s, "The callback returned nothing.")))
+        }
+    }
     out.taken()
 }

@@ -1,0 +1,265 @@
+/// The structured clone algorithm: values as bytes, for storage or for another isolate.
+namespace v8
+
+/// Writes JavaScript values to bytes. End it with `ValueSerializer.release`.
+pub linear struct ValueSerializer { priv ptr: v8.SerializerPtr, priv scope: view v8.Anchor }
+
+/// Reads values that a `ValueSerializer` wrote. End it with `ValueDeserializer.release`.
+pub linear struct ValueDeserializer { priv ptr: v8.DeserializerPtr, priv scope: view v8.Anchor }
+
+/// Memory of `SharedArrayBuffer`s, and compiled Wasm modules.
+///
+/// These are not copied to the bytes, which hold only an index in this table. So the deserializer must
+/// use the table of the serializer. It can be in another isolate. End the table with
+/// `SharedTable.release`, which can come before the end of its users.
+pub linear struct SharedTable { priv ptr: v8.SharedTablePtr }
+
+pub fn SharedTable.new() -> v8.SharedTable needs { v8.Sys } {
+    v8.SharedTable { ptr: v8.Sys.bv8_shared_table_new() }
+}
+
+pub fn SharedTable.release(move t: v8.SharedTable) needs { v8.Sys } {
+    let v8.SharedTable { ptr } = move t
+    v8.Sys.bv8_shared_table_release(ptr)
+}
+
+/// Callbacks of a `ValueSerializer`. A host object is an object with internal fields, or one that
+/// `is_host_object` chooses.
+@derive(Copy)
+pub struct ValueSerializerOptions {
+    /// Throws the exception for a value that cannot be cloned: `v8.data_clone_error_scope`. By
+    /// default, this is an `Error`.
+    throw_data_clone_error: Option<std.ffi.CFn<fn(v8.Raw) -> ()>> = .None
+    /// `v8.is_host_object_scope`
+    is_host_object: Option<std.ffi.CFn<fn(v8.SerializerPtr, v8.Raw, u64) -> i32>> = .None
+    /// `v8.write_host_object_scope`. By default, host objects cannot be cloned.
+    write_host_object: Option<std.ffi.CFn<fn(v8.SerializerPtr, v8.Raw, u64) -> i32>> = .None
+    /// What the last two get.
+    data: u64 = 0
+}
+
+/// Callbacks of a `ValueDeserializer`.
+@derive(Copy)
+pub struct ValueDeserializerOptions {
+    /// `v8.read_host_object_scope`
+    read_host_object: Option<std.ffi.CFn<fn(v8.DeserializerPtr, u64) -> Option<v8.Raw>>> = .None
+    data: u64 = 0
+}
+
+// --- ValueSerializer ---
+
+/// Without a `SharedTable`, `SharedArrayBuffer`s and Wasm modules cannot be cloned.
+pub fn ValueSerializer.new(s: v8.Scope<v8.InContext>, options: v8.ValueSerializerOptions) -> v8.ValueSerializer needs { v8.Sys } {
+    make_serializer(s, .None, options)
+}
+
+pub fn ValueSerializer.with_shared_table(s: v8.Scope<v8.InContext>, table: v8.SharedTable, options: v8.ValueSerializerOptions) -> v8.ValueSerializer needs { v8.Sys } {
+    make_serializer(s, .Some(table.ptr), options)
+}
+
+priv fn make_serializer(s: v8.Scope<v8.InContext>, table: Option<v8.SharedTablePtr>, options: v8.ValueSerializerOptions) -> v8.ValueSerializer needs { v8.Sys } {
+    let o = options
+    let ptr = v8.Sys.bv8_serializer_new(s.isolate, table, o.throw_data_clone_error, o.is_host_object, o.write_host_object, o.data)
+    v8.ValueSerializer { ptr, scope: s.anchor }
+}
+
+/// Ends the serializer and returns what it wrote.
+pub fn ValueSerializer.release(move w: v8.ValueSerializer) -> Vec<u8> needs { v8.Sys } {
+    let v8.ValueSerializer { ptr, .. } = move w
+    let buffer: [u64; 1] = [0]
+    let out = Vec.zeroed_u8(v8.Sys.bv8_serializer_release(ptr, mut buffer))
+    v8.Sys.bv8_serializer_take(buffer[0], mut out)
+    v8.Sys.bv8_serializer_delete(ptr)
+    out
+}
+
+/// Writes the version of the format. `ValueDeserializer.read_header` reads it.
+pub fn ValueSerializer.write_header(w: v8.ValueSerializer) needs { v8.Sys } {
+    v8.Sys.value_serializer_write_header(v8.Sys.bv8_serializer_inner(w.ptr))
+}
+
+/// Writes a value. `.None` means that this threw an exception. Traps if `s` belongs to another isolate.
+pub fn ValueSerializer.write_value<T: v8.IsValue>(w: v8.ValueSerializer, s: v8.Scope<v8.InContext>, value: v8.Local<T>) -> Option<bool> needs { v8.Sys } {
+    assert v8.Sys.bv8_serializer_isolate(w.ptr) == s.isolate
+    maybe_bool(v8.Sys.value_serializer_write_value(v8.Sys.bv8_serializer_inner(w.ptr), here(s), value.raw))
+}
+
+pub fn ValueSerializer.write_uint32(w: v8.ValueSerializer, value: u32) needs { v8.Sys } {
+    v8.Sys.value_serializer_write_uint32(v8.Sys.bv8_serializer_inner(w.ptr), value)
+}
+
+pub fn ValueSerializer.write_uint64(w: v8.ValueSerializer, value: u64) needs { v8.Sys } {
+    v8.Sys.value_serializer_write_uint64(v8.Sys.bv8_serializer_inner(w.ptr), value)
+}
+
+pub fn ValueSerializer.write_double(w: v8.ValueSerializer, value: f64) needs { v8.Sys } {
+    v8.Sys.value_serializer_write_double(v8.Sys.bv8_serializer_inner(w.ptr), value)
+}
+
+/// Writes the bytes without their number.
+pub fn ValueSerializer.write_raw_bytes(w: v8.ValueSerializer, bytes: [u8]) needs { v8.Sys } {
+    v8.Sys.value_serializer_write_raw_bytes(v8.Sys.bv8_serializer_inner(w.ptr), bytes)
+}
+
+/// Writes `id` instead of the contents of this buffer. `ValueDeserializer.transfer_array_buffer` says
+/// what it stands for.
+pub fn ValueSerializer.transfer_array_buffer(w: v8.ValueSerializer, id: u32, buffer: v8.Local<v8.ArrayBuffer>) needs { v8.Sys } {
+    v8.Sys.value_serializer_transfer_array_buffer(v8.Sys.bv8_serializer_inner(w.ptr), id, buffer.raw)
+}
+
+pub fn ValueSerializer.set_treat_array_buffer_views_as_host_objects(w: v8.ValueSerializer, mode: bool) needs { v8.Sys } {
+    v8.Sys.value_serializer_set_treat_array_buffer_views_as_host_objects(v8.Sys.bv8_serializer_inner(w.ptr), mode)
+}
+
+/// Runs the body of `ValueSerializerOptions.throw_data_clone_error`, which throws an exception. This
+/// throws an `Error` if the body did not.
+pub fn data_clone_error_scope(message: v8.Raw, body: (mut v8.Scope<v8.InContext>, v8.Local<v8.String>) -> ()) needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let text = bind<v8.String>(anchor, message)
+    isolate_callback(anchor) { s =>
+        let threw = s.try_catch { s, tc =>
+            body(mut s, text)
+            tc.rethrow()
+        }
+        if !threw { s.throw_exception(v8.error(s, text)) }
+    }
+}
+
+/// Runs the body of `ValueSerializerOptions.is_host_object`.
+pub fn is_host_object_scope(
+    serializer: v8.SerializerPtr,
+    object: v8.Raw,
+    data: u64,
+    body: (mut v8.Scope<v8.InContext>, v8.Local<v8.Object>, u64) -> bool,
+) -> i32 needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let handle = bind<v8.Object>(anchor, object)
+    let isolate = v8.Sys.bv8_serializer_isolate(serializer)
+    callback_body(isolate, v8.Sys.isolate_get_current_context(isolate), anchor) { s =>
+        s.try_catch { s, tc =>
+            let result = body(mut s, handle, data)
+            if tc.rethrow() { NOTHING } else if result { 1 } else { 0 }
+        }
+    }
+}
+
+/// `v8::Nothing<bool>()` in rusty_v8's C functions.
+const NOTHING: i32 = 2
+
+/// Runs the body of `ValueSerializerOptions.write_host_object`, which writes what the reader needs to
+/// make the object again. It returns false if it cannot, or throws an exception.
+pub fn write_host_object_scope(
+    serializer: v8.SerializerPtr,
+    object: v8.Raw,
+    data: u64,
+    body: (mut v8.Scope<v8.InContext>, v8.Local<v8.Object>, v8.ValueSerializer, u64) -> bool,
+) -> i32 needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let handle = bind<v8.Object>(anchor, object)
+    let isolate = v8.Sys.bv8_serializer_isolate(serializer)
+    let writer = v8.ValueSerializer { ptr: serializer, scope: anchor }
+    defer forget_serializer(move writer)
+    callback_body(isolate, v8.Sys.isolate_get_current_context(isolate), anchor) { s =>
+        let written = false
+        let threw = s.try_catch { s, tc =>
+            written = body(mut s, handle, writer, data)
+            tc.rethrow()
+        }
+        if !threw && !written {
+            s.throw_exception(v8.error(s, v8.String.new(s, "Host object could not be cloned.")))
+        }
+        if threw || !written { NOTHING } else { 1 }
+    }
+}
+
+priv fn forget_serializer(move w: v8.ValueSerializer) {
+    let v8.ValueSerializer { .. } = move w
+}
+
+// --- ValueDeserializer ---
+
+/// Reads from a copy of `bytes`. They need not come from a trusted source.
+pub fn ValueDeserializer.new(s: v8.Scope<v8.InContext>, bytes: [u8], options: v8.ValueDeserializerOptions) -> v8.ValueDeserializer needs { v8.Sys } {
+    let ptr = v8.Sys.bv8_deserializer_new(s.isolate, bytes, .None, options.read_host_object, options.data)
+    v8.ValueDeserializer { ptr, scope: s.anchor }
+}
+
+pub fn ValueDeserializer.with_shared_table(s: v8.Scope<v8.InContext>, bytes: [u8], table: v8.SharedTable, options: v8.ValueDeserializerOptions) -> v8.ValueDeserializer needs { v8.Sys } {
+    let ptr = v8.Sys.bv8_deserializer_new(s.isolate, bytes, .Some(table.ptr), options.read_host_object, options.data)
+    v8.ValueDeserializer { ptr, scope: s.anchor }
+}
+
+pub fn ValueDeserializer.release(move r: v8.ValueDeserializer) needs { v8.Sys } {
+    let v8.ValueDeserializer { ptr, .. } = move r
+    v8.Sys.bv8_deserializer_delete(ptr)
+}
+
+/// Reads what `ValueSerializer.write_header` wrote. `.None` means that this threw an exception.
+pub fn ValueDeserializer.read_header(r: v8.ValueDeserializer, s: v8.Scope<v8.InContext>) -> Option<bool> needs { v8.Sys } {
+    assert v8.Sys.bv8_deserializer_isolate(r.ptr) == s.isolate
+    maybe_bool(v8.Sys.value_deserializer_read_header(v8.Sys.bv8_deserializer_inner(r.ptr), here(s)))
+}
+
+/// Reads a value. `.None` means that this threw an exception.
+pub fn ValueDeserializer.read_value(r: v8.ValueDeserializer, s: v8.Scope<v8.InContext>) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
+    assert v8.Sys.bv8_deserializer_isolate(r.ptr) == s.isolate
+    wrap_option(s, v8.Sys.value_deserializer_read_value(v8.Sys.bv8_deserializer_inner(r.ptr), here(s)))
+}
+
+pub fn ValueDeserializer.read_uint32(r: v8.ValueDeserializer) -> Option<u32> needs { v8.Sys } {
+    let value: u32 = 0
+    if v8.Sys.value_deserializer_read_uint32(v8.Sys.bv8_deserializer_inner(r.ptr), mut value) { .Some(value) } else { .None }
+}
+
+pub fn ValueDeserializer.read_uint64(r: v8.ValueDeserializer) -> Option<u64> needs { v8.Sys } {
+    let value: [u64; 1] = [0]
+    if v8.Sys.value_deserializer_read_uint64(v8.Sys.bv8_deserializer_inner(r.ptr), mut value) { .Some(value[0]) } else { .None }
+}
+
+pub fn ValueDeserializer.read_double(r: v8.ValueDeserializer) -> Option<f64> needs { v8.Sys } {
+    let value = 0.0
+    if v8.Sys.value_deserializer_read_double(v8.Sys.bv8_deserializer_inner(r.ptr), mut value) { .Some(value) } else { .None }
+}
+
+/// Fills `out`. Returns false, and reads nothing, if fewer bytes are left.
+pub fn ValueDeserializer.read_raw_bytes(r: v8.ValueDeserializer, mut out: [u8]) -> bool needs { v8.Sys } {
+    v8.Sys.bv8_deserializer_read_raw_bytes(r.ptr, mut out)
+}
+
+/// What `id` stands for, if the serializer wrote it with `transfer_array_buffer`.
+pub fn ValueDeserializer.transfer_array_buffer(r: v8.ValueDeserializer, id: u32, buffer: v8.Local<v8.ArrayBuffer>) needs { v8.Sys } {
+    v8.Sys.value_deserializer_transfer_array_buffer(v8.Sys.bv8_deserializer_inner(r.ptr), id, buffer.raw)
+}
+
+pub fn ValueDeserializer.transfer_shared_array_buffer(r: v8.ValueDeserializer, id: u32, buffer: v8.Local<v8.SharedArrayBuffer>) needs { v8.Sys } {
+    v8.Sys.value_deserializer_transfer_shared_array_buffer(v8.Sys.bv8_deserializer_inner(r.ptr), id, buffer.raw)
+}
+
+/// Accepts bytes without a header, from versions of the format before it had one. Call this before
+/// `ValueDeserializer.read_header`.
+pub fn ValueDeserializer.set_supports_legacy_wire_format(r: v8.ValueDeserializer, supports: bool) needs { v8.Sys } {
+    v8.Sys.value_deserializer_set_supports_legacy_wire_format(v8.Sys.bv8_deserializer_inner(r.ptr), supports)
+}
+
+/// What the header says. Read the header first.
+pub fn ValueDeserializer.get_wire_format_version(r: v8.ValueDeserializer) -> u32 needs { v8.Sys } {
+    v8.Sys.value_deserializer_get_wire_format_version(v8.Sys.bv8_deserializer_inner(r.ptr))
+}
+
+/// Runs the body of `ValueDeserializerOptions.read_host_object`. It leaves the object in the `Escape`,
+/// or throws an exception.
+pub fn read_host_object_scope(
+    deserializer: v8.DeserializerPtr,
+    data: u64,
+    body: (mut v8.Scope<v8.InContext>, v8.ValueDeserializer, u64, mut v8.Escape<v8.Object>) -> (),
+) -> Option<v8.Raw> needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let reader = v8.ValueDeserializer { ptr: deserializer, scope: anchor }
+    defer forget_deserializer(move reader)
+    let context = v8.Sys.isolate_get_current_context(v8.Sys.bv8_deserializer_isolate(deserializer))
+    escaping_callback(context, anchor) { s, out => body(mut s, reader, data, mut out) }
+}
+
+priv fn forget_deserializer(move r: v8.ValueDeserializer) {
+    let v8.ValueDeserializer { .. } = move r
+}

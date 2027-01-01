@@ -1,0 +1,147 @@
+/// WebAssembly modules from outside JavaScript.
+namespace v8
+
+/// Compiles a module. `.None` means that this threw a `WebAssembly.CompileError`.
+pub fn WasmModuleObject.compile(s: v8.Scope<v8.InContext>, wire_bytes: [u8]) -> Option<v8.Local<v8.WasmModuleObject>> needs { v8.Sys } {
+    let bytes = wire_bytes.to_vec()
+    wrap_option(s, v8.Sys.wasm_module_object_compile(s.isolate, mut bytes))
+}
+
+/// Makes a module object from code that was compiled before, also in another isolate.
+pub fn WasmModuleObject.from_compiled_module(s: v8.Scope<v8.InContext>, module: v8.CompiledWasmModule) -> Option<v8.Local<v8.WasmModuleObject>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.wasm_module_object_from_compiled_module(s.isolate, module.ptr))
+}
+
+/// The code, which does not belong to an isolate.
+pub fn WasmModuleObject.get_compiled_module(m: v8.Local<v8.WasmModuleObject>) -> v8.CompiledWasmModule needs { v8.Sys } {
+    v8.CompiledWasmModule { ptr: v8.Sys.wasm_module_object_get_compiled_module(m.raw) }
+}
+
+/// The code of a module. End it with `CompiledWasmModule.release`.
+pub linear struct CompiledWasmModule { priv ptr: v8.CompiledWasmModulePtr }
+
+pub fn CompiledWasmModule.release(move m: v8.CompiledWasmModule) needs { v8.Sys } {
+    let v8.CompiledWasmModule { ptr } = move m
+    v8.Sys.compiled_wasm_module_delete(ptr)
+}
+
+/// The bytes that it was compiled from.
+pub fn CompiledWasmModule.get_wire_bytes(m: v8.CompiledWasmModule) -> Vec<u8> needs { v8.Sys } {
+    take_bytes(v8.Sys.bv8_compiled_wasm_module_wire_bytes(m.ptr))
+}
+
+pub fn CompiledWasmModule.source_url(m: v8.CompiledWasmModule) -> str needs { v8.Sys } {
+    std.text.from_utf8_lossy(take_bytes(v8.Sys.bv8_compiled_wasm_module_source_url(m.ptr)))
+}
+
+/// The current buffer of a `WebAssembly.Memory`. It is detached when the memory grows.
+pub fn WasmMemoryObject.buffer<C>(m: v8.Local<v8.WasmMemoryObject>, s: v8.Scope<C>) -> v8.Local<v8.ArrayBuffer> needs { v8.Sys } {
+    wrap(s, v8.Sys.wasm_memory_object_buffer(m.raw))
+}
+
+// --- Streaming ---
+
+/// Receives the bytes for a call of `WebAssembly.compileStreaming` or `instantiateStreaming`.
+///
+/// End it with `finish`, `abort` or `release`, now or in a later scope. All functions trap if the scope
+/// belongs to another isolate.
+pub linear struct WasmStreaming { priv ptr: v8.WasmStreamPtr }
+
+/// Adds `WebAssembly.compileStreaming` and `instantiateStreaming` to the contexts that are made
+/// afterwards. Write the body of `callback` with `v8.wasm_streaming_scope`.
+pub fn Scope.set_wasm_streaming_callback<C>(s: v8.Scope<C>, callback: std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>) needs { v8.Sys } {
+    v8.Sys.isolate_set_wasm_streaming_callback(s.isolate, callback)
+}
+
+/// The body gets what JavaScript passed, such as a `Response`.
+pub fn wasm_streaming_scope(info: v8.FunctionCallbackInfo, body: (mut v8.Scope<v8.InContext>, v8.Local<v8.Value>, move v8.WasmStreaming) -> ()) needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let source = bind<v8.Value>(anchor, v8.Sys.function_callback_info_get(info, 0))
+    let data = v8.Sys.function_callback_info_data(info)
+    isolate_callback(anchor) { s =>
+        let streaming = v8.WasmStreaming { ptr: v8.Sys.bv8_wasm_streaming_unpack(s.isolate, data) }
+        body(mut s, source, move streaming)
+    }
+}
+
+priv fn WasmStreaming.ptr_for<C>(w: v8.WasmStreaming, s: v8.Scope<C>) -> v8.WasmStreamPtr needs { v8.Sys } {
+    assert v8.Sys.bv8_wasm_streaming_belongs_to(w.ptr, s.isolate)
+    w.ptr
+}
+
+pub fn WasmStreaming.on_bytes_received<C>(mut w: v8.WasmStreaming, s: v8.Scope<C>, bytes: [u8]) needs { v8.Sys } {
+    v8.Sys.bv8_wasm_streaming_on_bytes_received(w.ptr_for(s), bytes)
+}
+
+/// Sets the source URL, which appears in stack traces. Call this before `finish`.
+pub fn WasmStreaming.set_url<C>(mut w: v8.WasmStreaming, s: v8.Scope<C>, url: str) needs { v8.Sys } {
+    v8.Sys.bv8_wasm_streaming_set_url(w.ptr_for(s), std.bytes.of_str(url))
+}
+
+/// All bytes were received. V8 settles the promise later, in `Scope.pump_message_loop`.
+pub fn WasmStreaming.finish<C>(move w: v8.WasmStreaming, s: v8.Scope<C>) needs { v8.Sys } {
+    v8.Sys.bv8_wasm_streaming_finish(w.ptr_for(s))
+    w.release()
+}
+
+/// Rejects the promise with `exception`. With `.None`, the promise stays pending.
+pub fn WasmStreaming.abort<C>(move w: v8.WasmStreaming, s: v8.Scope<C>, exception: Option<v8.Local<v8.Value>>) needs { v8.Sys } {
+    v8.Sys.bv8_wasm_streaming_abort(w.ptr_for(s), raw_option(exception))
+    w.release()
+}
+
+/// Gives up without settling the promise. This is the only function to call after the isolate is
+/// disposed.
+pub fn WasmStreaming.release(move w: v8.WasmStreaming) needs { v8.Sys } {
+    let v8.WasmStreaming { ptr } = move w
+    v8.Sys.bv8_wasm_streaming_release(ptr)
+}
+
+// --- Compilation without JavaScript ---
+
+/// Compiles a module in the background while its bytes arrive. End it with `finish` or `abort`.
+pub linear struct WasmModuleCompilation { priv ptr: v8.WasmModuleCompilationPtr }
+
+pub fn WasmModuleCompilation.new() -> v8.WasmModuleCompilation needs { v8.Sys } {
+    v8.WasmModuleCompilation { ptr: v8.Sys.bv8_wasm_module_compilation_new() }
+}
+
+pub fn WasmModuleCompilation.on_bytes_received(mut c: v8.WasmModuleCompilation, bytes: [u8]) needs { v8.Sys } {
+    v8.Sys.wasm_module_compilation_on_bytes_received(c.ptr, bytes, bytes.len())
+}
+
+/// Sets the source URL, which appears in stack traces.
+pub fn WasmModuleCompilation.set_url(mut c: v8.WasmModuleCompilation, url: str) needs { v8.Sys } {
+    v8.Sys.bv8_wasm_module_compilation_set_url(c.ptr, std.bytes.of_str(url))
+}
+
+/// All bytes were received. V8 calls `callback` with `data` when the module is ready, in
+/// `Scope.pump_message_loop`, but not if the isolate is disposed before. Write its body with
+/// `v8.wasm_compilation_scope`.
+pub fn WasmModuleCompilation.finish<C>(
+    move c: v8.WasmModuleCompilation,
+    s: v8.Scope<C>,
+    callback: std.ffi.CFn<fn(u64, Option<v8.Raw>, Option<v8.Raw>) -> ()>,
+    data: u64,
+) needs { v8.Sys } {
+    let v8.WasmModuleCompilation { ptr } = move c
+    v8.Sys.bv8_wasm_module_compilation_finish(ptr, s.isolate, callback, data)
+}
+
+pub fn WasmModuleCompilation.abort(move c: v8.WasmModuleCompilation) needs { v8.Sys } {
+    let v8.WasmModuleCompilation { ptr } = move c
+    v8.Sys.wasm_module_compilation_abort(ptr)
+    v8.Sys.wasm_module_compilation_delete(ptr)
+}
+
+/// The body gets the module, or else the error.
+pub fn wasm_compilation_scope(
+    module: Option<v8.Raw>,
+    error: Option<v8.Raw>,
+    body: (mut v8.Scope<v8.NoContext>, Option<v8.Local<v8.WasmModuleObject>>, Option<v8.Local<v8.Value>>) -> (),
+) needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let module = bind_option<v8.WasmModuleObject>(anchor, module)
+    let error = bind_option<v8.Value>(anchor, error)
+    callback_body_without_context(v8.Sys.bv8_isolate_current(), anchor) { s => body(mut s, module, error) }
+}

@@ -1,0 +1,205 @@
+/// Callbacks that V8 calls for an isolate: for `import()`, rejected promises, uncaught exceptions and
+/// the like.
+namespace v8
+
+/// Runs the body of a callback in the context that V8 is in.
+priv fn isolate_callback(anchor: v8.Anchor, body: (mut v8.Scope<v8.InContext>) -> ()) needs { v8.Sys } {
+    let isolate = v8.Sys.bv8_isolate_current()
+    callback_body(isolate, v8.Sys.isolate_get_current_context(isolate), anchor, body)
+}
+
+// --- Promises ---
+
+/// Why V8 calls the callback of `Scope.set_promise_reject_callback`.
+@derive(Copy, Eq, Show)
+pub enum PromiseRejectEvent {
+    /// JavaScript rejected a promise that has no handler.
+    PromiseRejectWithNoHandler
+    /// JavaScript added a handler to a promise that was rejected before. There is no value.
+    PromiseHandlerAddedAfterReject
+    /// JavaScript rejected a promise that was already settled.
+    PromiseRejectAfterResolved
+    /// JavaScript resolved a promise that was already settled.
+    PromiseResolveAfterResolved
+}
+
+pub struct PromiseRejectMessage {
+    promise: v8.Local<v8.Promise>
+    event: v8.PromiseRejectEvent
+    value: Option<v8.Local<v8.Value>>
+}
+
+/// Calls `callback` when a promise is rejected and nothing handles that. Write its body with
+/// `v8.promise_reject_scope`.
+pub fn Scope.set_promise_reject_callback<C>(s: v8.Scope<C>, callback: std.ffi.CFn<fn(v8.Raw, i32, Option<v8.Raw>) -> ()>) needs { v8.Sys } {
+    v8.Sys.bv8_isolate_set_promise_reject_callback(s.isolate, callback)
+}
+
+pub fn promise_reject_scope(
+    promise: v8.Raw,
+    event: i32,
+    value: Option<v8.Raw>,
+    body: (mut v8.Scope<v8.InContext>, v8.PromiseRejectMessage) -> (),
+) needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let event: v8.PromiseRejectEvent = match event {
+        0 => .PromiseRejectWithNoHandler
+        1 => .PromiseHandlerAddedAfterReject
+        2 => .PromiseRejectAfterResolved
+        _ => .PromiseResolveAfterResolved
+    }
+    let message = v8.PromiseRejectMessage { promise: bind(anchor, promise), event, value: bind_option(anchor, value) }
+    isolate_callback(anchor) { s => body(mut s, message) }
+}
+
+/// What happens to a promise when V8 calls the hook of `Scope.set_promise_hook`.
+@derive(Copy, Eq, Show)
+pub enum PromiseHookType {
+    Init
+    Resolve
+    /// A reaction to the promise starts.
+    Before
+    After
+}
+
+/// Calls `hook` for each step in the life of each promise. This makes promises slow. Write its body
+/// with `v8.promise_hook_scope`.
+pub fn Scope.set_promise_hook<C>(s: v8.Scope<C>, hook: std.ffi.CFn<fn(i32, v8.Raw, v8.Raw) -> ()>) needs { v8.Sys } {
+    v8.Sys.isolate_set_promise_hook(s.isolate, hook)
+}
+
+/// The body gets the promise and its parent. The parent is `undefined` if there is none.
+pub fn promise_hook_scope(
+    hook_type: i32,
+    promise: v8.Raw,
+    parent: v8.Raw,
+    body: (mut v8.Scope<v8.InContext>, v8.PromiseHookType, v8.Local<v8.Promise>, v8.Local<v8.Value>) -> (),
+) needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let hook_type: v8.PromiseHookType = match hook_type {
+        0 => .Init
+        1 => .Resolve
+        2 => .Before
+        _ => .After
+    }
+    let promise = bind<v8.Promise>(anchor, promise)
+    let parent = bind<v8.Value>(anchor, parent)
+    isolate_callback(anchor) { s => body(mut s, hook_type, promise, parent) }
+}
+
+// --- Modules ---
+
+/// Handles `import()`. Write the body of `callback` with `v8.dynamic_import_scope`.
+pub fn Scope.set_host_import_module_dynamically_callback<C>(
+    s: v8.Scope<C>,
+    callback: std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>,
+) needs { v8.Sys } {
+    v8.Sys.isolate_set_host_import_module_dynamically_callback(s.isolate, callback)
+}
+
+/// What `import()` asks for.
+pub struct DynamicImportRequest {
+    /// `ScriptOrigin.host_defined_options` of the script or module that contains the `import()`.
+    host_defined_options: Option<v8.Local<v8.PrimitiveArray>>
+    /// `ScriptOrigin.resource_name` of it.
+    resource_name: v8.Local<v8.Value>
+    specifier: v8.Local<v8.String>
+    /// A key and a value for each attribute.
+    import_attributes: v8.Local<v8.FixedArray>
+}
+
+/// Leave a promise for the module namespace in the `Escape`. If the body throws instead, the
+/// `import()` is rejected.
+pub fn dynamic_import_scope(
+    context: v8.Raw,
+    host_defined_options: v8.Raw,
+    resource_name: v8.Raw,
+    specifier: v8.Raw,
+    import_attributes: v8.Raw,
+    body: (mut v8.Scope<v8.InContext>, v8.DynamicImportRequest, mut v8.Escape<v8.Promise>) -> (),
+) -> Option<v8.Raw> needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let request = v8.DynamicImportRequest {
+        host_defined_options: bind_option(anchor, primitive_array(host_defined_options))
+        resource_name: bind(anchor, resource_name)
+        specifier: bind(anchor, specifier)
+        import_attributes: bind(anchor, import_attributes)
+    }
+    escaping_callback(context, anchor) { s, out => body(mut s, request, mut out) }
+}
+
+/// V8 represents host-defined options as some other value if there are none.
+priv fn primitive_array(options: v8.Raw) -> Option<v8.Raw> needs { v8.Sys } {
+    if v8.Sys.data_is_fixed_array(options) { .Some(options) } else { .None }
+}
+
+/// `ScriptOrigin.host_defined_options` of the JavaScript that is running.
+pub fn Scope.get_current_host_defined_options<C>(s: v8.Scope<C>) -> Option<v8.Local<v8.PrimitiveArray>> needs { v8.Sys } {
+    let .Some(options) = v8.Sys.isolate_get_current_host_defined_options(s.isolate) else { return .None }
+    wrap_option(s, primitive_array(options))
+}
+
+/// Calls `callback` when a module first uses `import.meta`. Write its body with
+/// `v8.import_meta_scope`.
+pub fn Scope.set_host_initialize_import_meta_object_callback<C>(s: v8.Scope<C>, callback: std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw) -> ()>) needs { v8.Sys } {
+    v8.Sys.isolate_set_host_initialize_import_meta_object_callback(s.isolate, callback)
+}
+
+/// The body gets the module and its `import.meta`, to which it can add properties.
+pub fn import_meta_scope(
+    context: v8.Raw,
+    module: v8.Raw,
+    meta: v8.Raw,
+    body: (mut v8.Scope<v8.InContext>, v8.Local<v8.Module>, v8.Local<v8.Object>) -> (),
+) needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let module = bind<v8.Module>(anchor, module)
+    let meta = bind<v8.Object>(anchor, meta)
+    callback_body(v8.Sys.bv8_isolate_current(), context, anchor) { s => body(mut s, module, meta) }
+}
+
+// --- Exceptions ---
+
+/// Calls `callback` for each uncaught exception. Write its body with `v8.message_scope`. Returns false
+/// if V8 could not add it.
+pub fn Scope.add_message_listener<C>(s: v8.Scope<C>, callback: std.ffi.CFn<fn(v8.Raw, v8.Raw) -> ()>) -> bool needs { v8.Sys } {
+    v8.Sys.isolate_add_message_listener(s.isolate, callback)
+}
+
+/// The body gets the message and the exception.
+pub fn message_scope(
+    message: v8.Raw,
+    exception: v8.Raw,
+    body: (mut v8.Scope<v8.InContext>, v8.Local<v8.Message>, v8.Local<v8.Value>) -> (),
+) needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let message = bind<v8.Message>(anchor, message)
+    let exception = bind<v8.Value>(anchor, exception)
+    isolate_callback(anchor) { s => body(mut s, message, exception) }
+}
+
+/// Whether the messages of uncaught exceptions have a stack trace, with at most `frame_limit` frames.
+pub fn Scope.set_capture_stack_trace_for_uncaught_exceptions<C>(s: v8.Scope<C>, capture: bool, frame_limit: u32) needs { v8.Sys } {
+    assert frame_limit <= 2_147_483_647
+    v8.Sys.isolate_set_capture_stack_trace_for_uncaught_exceptions(s.isolate, capture, frame_limit.to_i32())
+}
+
+/// Calls `callback` for the value of an error's `stack` property. Write its body with
+/// `v8.prepare_stack_trace_scope`.
+pub fn Scope.set_prepare_stack_trace_callback<C>(s: v8.Scope<C>, callback: std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>) needs { v8.Sys } {
+    v8.Sys.isolate_set_prepare_stack_trace_callback(s.isolate, callback)
+}
+
+/// The body gets the error and an array of `CallSite` objects. It leaves the value of `stack` in the
+/// `Escape`.
+pub fn prepare_stack_trace_scope(
+    context: v8.Raw,
+    error: v8.Raw,
+    sites: v8.Raw,
+    body: (mut v8.Scope<v8.InContext>, v8.Local<v8.Value>, v8.Local<v8.Array>, mut v8.Escape<v8.Value>) -> (),
+) -> Option<v8.Raw> needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let error = bind<v8.Value>(anchor, error)
+    let sites = bind<v8.Array>(anchor, sites)
+    escaping_callback(context, anchor) { s, out => body(mut s, error, sites, mut out) }
+}
