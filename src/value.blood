@@ -142,6 +142,58 @@ pub fn Local.is_uint8_array<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sy
     v8.Sys.value_is_uint8_array(l.raw)
 }
 
+pub fn Local.is_external<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_external(l.raw)
+}
+
+pub fn Local.is_shared_array_buffer<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_shared_array_buffer(l.raw)
+}
+
+pub fn Local.is_uint8_clamped_array<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_uint8_clamped_array(l.raw)
+}
+
+pub fn Local.is_int8_array<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_int8_array(l.raw)
+}
+
+pub fn Local.is_uint16_array<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_uint16_array(l.raw)
+}
+
+pub fn Local.is_int16_array<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_int16_array(l.raw)
+}
+
+pub fn Local.is_uint32_array<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_uint32_array(l.raw)
+}
+
+pub fn Local.is_int32_array<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_int32_array(l.raw)
+}
+
+pub fn Local.is_float16_array<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_float16_array(l.raw)
+}
+
+pub fn Local.is_float32_array<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_float32_array(l.raw)
+}
+
+pub fn Local.is_float64_array<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_float64_array(l.raw)
+}
+
+pub fn Local.is_big_uint64_array<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_big_uint64_array(l.raw)
+}
+
+pub fn Local.is_big_int64_array<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_big_int64_array(l.raw)
+}
+
 pub fn Local.is_data_view<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
     v8.Sys.value_is_data_view(l.raw)
 }

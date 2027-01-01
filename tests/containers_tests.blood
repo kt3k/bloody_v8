@@ -251,41 +251,6 @@ test "proxy" {
     }
 }
 
-// The parts about BackingStore are left out: it is not bound yet. Reading and writing is ours.
-test "array_buffer" {
-    provide { v8.Sys } {
-        with_context { s =>
-            let ab = v8.ArrayBuffer.new(s, 42)
-            assert v8.ArrayBuffer.byte_length(ab) == 42
-            assert !v8.ArrayBuffer.was_detached(ab)
-            assert v8.ArrayBuffer.is_detachable(ab)
-
-            let bytes: [u8; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-            assert v8.ArrayBuffer.write(ab, 2, bytes) == 10
-            let out: [u8; 10] = [0; 10]
-            assert v8.ArrayBuffer.read(ab, 2, mut out) == 10
-            assert out == bytes
-            // Reads and writes stop at the end of the buffer.
-            assert v8.ArrayBuffer.write(ab, 40, bytes) == 2
-            assert v8.ArrayBuffer.read(ab, 41, mut out) == 1
-            assert out[0] == 1
-            assert v8.ArrayBuffer.read(ab, 100, mut out) == 0
-
-            assert v8.ArrayBuffer.detach(ab) == .Some(true)
-            assert v8.ArrayBuffer.byte_length(ab) == 0
-            assert v8.ArrayBuffer.was_detached(ab)
-            assert v8.ArrayBuffer.read(ab, 0, mut out) == 0
-            assert v8.ArrayBuffer.detach(ab) == .Some(true) // Calling it twice should be a no-op.
-
-            // detecting if it was detached on a zero-length ArrayBuffer should work
-            let empty_ab = v8.ArrayBuffer.new(s, 0)
-            assert !v8.ArrayBuffer.was_detached(empty_ab)
-            assert v8.ArrayBuffer.detach(empty_ab) == .Some(true)
-            assert v8.ArrayBuffer.was_detached(empty_ab)
-        }
-    }
-}
-
 test "array_buffer_view" {
     provide { v8.Sys } {
         with_context { s =>

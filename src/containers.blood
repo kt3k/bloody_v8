@@ -211,6 +211,15 @@ pub fn Proxy.revoke(p: v8.Local<v8.Proxy>) needs { v8.Sys } {
     v8.Sys.proxy_revoke(p.raw)
 }
 
+/// Wraps a number, such as an index or a `std.hot` box. V8 never reads memory through it.
+pub fn External.new<C>(s: v8.Scope<C>, value: u64) -> v8.Local<v8.External> needs { v8.Sys } {
+    wrap(s, v8.Sys.bv8_external_new(s.isolate, value))
+}
+
+pub fn External.value(e: v8.Local<v8.External>) -> u64 needs { v8.Sys } {
+    v8.Sys.bv8_external_value(e.raw)
+}
+
 pub fn FixedArray.length(a: v8.Local<v8.FixedArray>) -> u64 needs { v8.Sys } {
     v8.Sys.fixed_array_length(a.raw).to_u64()
 }
@@ -239,62 +248,4 @@ pub fn PrimitiveArray.set<C, P: v8.IsPrimitive>(a: v8.Local<v8.PrimitiveArray>, 
 pub fn PrimitiveArray.get<C>(a: v8.Local<v8.PrimitiveArray>, s: v8.Scope<C>, index: u64) -> v8.Local<v8.Primitive> needs { v8.Sys } {
     assert index < v8.PrimitiveArray.length(a)
     wrap(s, v8.Sys.primitive_array_get(a.raw, s.isolate, index.to_i32()))
-}
-
-/// Makes a buffer of zeros. V8 ends the process if there is not enough memory.
-pub fn ArrayBuffer.new(s: v8.Scope<v8.InContext>, byte_length: u64) -> v8.Local<v8.ArrayBuffer> needs { v8.Sys } {
-    wrap(s, v8.Sys.array_buffer_new_with_byte_length(s.isolate, byte_length))
-}
-
-pub fn ArrayBuffer.byte_length(b: v8.Local<v8.ArrayBuffer>) -> u64 needs { v8.Sys } {
-    v8.Sys.array_buffer_byte_length(b.raw)
-}
-
-/// Copies bytes out of the buffer, starting at `offset`. Returns how many there were.
-pub fn ArrayBuffer.read(b: v8.Local<v8.ArrayBuffer>, offset: u64, mut out: [u8]) -> u64 needs { v8.Sys } {
-    v8.Sys.bv8_array_buffer_read(b.raw, offset, mut out)
-}
-
-/// Copies `bytes` into the buffer, starting at `offset`. Returns how many fit.
-pub fn ArrayBuffer.write(b: v8.Local<v8.ArrayBuffer>, offset: u64, bytes: [u8]) -> u64 needs { v8.Sys } {
-    v8.Sys.bv8_array_buffer_write(b.raw, offset, bytes)
-}
-
-/// Frees the memory of the buffer; its length becomes 0. Traps if it is not detachable.
-pub fn ArrayBuffer.detach(b: v8.Local<v8.ArrayBuffer>) -> Option<bool> needs { v8.Sys } {
-    assert v8.ArrayBuffer.is_detachable(b)
-    maybe_bool(v8.Sys.array_buffer_detach(b.raw, .None))
-}
-
-pub fn ArrayBuffer.is_detachable(b: v8.Local<v8.ArrayBuffer>) -> bool needs { v8.Sys } {
-    v8.Sys.array_buffer_is_detachable(b.raw)
-}
-
-pub fn ArrayBuffer.was_detached(b: v8.Local<v8.ArrayBuffer>) -> bool needs { v8.Sys } {
-    v8.Sys.array_buffer_was_detached(b.raw)
-}
-
-pub fn ArrayBufferView.buffer<C>(v: v8.Local<v8.ArrayBufferView>, s: v8.Scope<C>) -> Option<v8.Local<v8.ArrayBuffer>> needs { v8.Sys } {
-    wrap_option(s, v8.Sys.array_buffer_view_buffer(v.raw))
-}
-
-pub fn ArrayBufferView.byte_length(v: v8.Local<v8.ArrayBufferView>) -> u64 needs { v8.Sys } {
-    v8.Sys.array_buffer_view_byte_length(v.raw)
-}
-
-pub fn ArrayBufferView.byte_offset(v: v8.Local<v8.ArrayBufferView>) -> u64 needs { v8.Sys } {
-    v8.Sys.array_buffer_view_byte_offset(v.raw)
-}
-
-/// Copies the bytes of the view to `out`. Returns how many it copied.
-pub fn ArrayBufferView.copy_contents(v: v8.Local<v8.ArrayBufferView>, mut out: [u8]) -> u64 needs { v8.Sys } {
-    let length = out.len().to_i32()
-    v8.Sys.array_buffer_view_copy_contents(v.raw, mut out, length)
-}
-
-/// Makes a view of `length` bytes, or returns `.None` if the buffer is too short.
-pub fn Uint8Array.new(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.ArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Uint8Array>> needs { v8.Sys } {
-    let size = v8.ArrayBuffer.byte_length(buffer)
-    if byte_offset > size || length > size - byte_offset { return .None }
-    .Some(wrap(s, v8.Sys.uint8_array_new(buffer.raw, byte_offset, length)))
 }

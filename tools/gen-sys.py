@@ -26,7 +26,9 @@ Data: EQ IsBigInt IsBoolean IsContext IsFixedArray IsFunctionTemplate IsModule I
 Value: IsUndefined IsNull IsNullOrUndefined IsTrue IsFalse IsSymbol IsFunction IsArray IsObject
   IsBigInt IsBoolean IsNumber IsString IsInt32 IsUint32 IsDate IsNumberObject IsNativeError IsRegExp
   IsAsyncFunction IsGeneratorFunction IsPromise IsMap IsSet IsWeakMap IsWeakSet IsWeakRef IsWasmNull
-  IsArrayBuffer IsArrayBufferView IsTypedArray IsUint8Array IsDataView IsProxy
+  IsExternal IsArrayBuffer IsSharedArrayBuffer IsArrayBufferView IsTypedArray IsDataView IsProxy
+  IsUint8Array IsUint8ClampedArray IsInt8Array IsUint16Array IsInt16Array IsUint32Array IsInt32Array
+  IsFloat16Array IsFloat32Array IsFloat64Array IsBigUint64Array IsBigInt64Array
   IsModuleNamespaceObject IsArgumentsObject IsMapIterator
   IsSetIterator IsGeneratorObject StrictEquals SameValue ToString ToDetailString ToNumber ToInteger ToObject
   InstanceOf NumberValue IntegerValue Uint32Value Int32Value BooleanValue TypeOf GetHash
@@ -42,10 +44,11 @@ Private: New ForApi Name
 Number: New Value
 Integer: New NewFromUnsigned Value
 BigInt: New NewFromUnsigned NewFromWords Uint64Value Int64Value WordCount ToWordsArray
-Template: Set
+Template: Set SetIntrinsicDataProperty SetNativeDataProperty SetLazyDataProperty
 ObjectTemplate: New NewInstance InternalFieldCount SetInternalFieldCount SetImmutableProto
+  SetAccessorProperty
 FunctionTemplate: New GetFunction SetClassName Inherit ReadOnlyPrototype RemovePrototype HasInstance
-  PrototypeTemplate InstanceTemplate
+  PrototypeTemplate InstanceTemplate SetAccessorProperty
 Signature: New
 Object: New New__with_prototype_and_properties Get GetIndex GetPrototype Set SetIndex SetPrototype
   CreateDataProperty DefineOwnProperty GetIdentityHash GetCreationContext GetConstructorName
@@ -53,7 +56,7 @@ Object: New New__with_prototype_and_properties Get GetIndex GetPrototype Set Set
   InternalFieldCount GetInternalField SetInternalField SetIntegrityLevel GetPrivate SetPrivate
   DeletePrivate HasPrivate GetPropertyAttributes GetOwnPropertyDescriptor GetRealNamedProperty
   HasRealNamedProperty GetRealNamedPropertyAttributes PreviewEntries IsCallable IsConstructor
-  CallAsFunction CallAsConstructor
+  CallAsFunction CallAsConstructor SetAccessor SetLazyDataProperty
 Array: New New_with_elements Length
 Map: New Size Clear Get Set Has Delete As__Array
 Set: New Size Clear Add Has Delete As__Array
@@ -66,6 +69,7 @@ Proxy: New GetHandler GetTarget IsRevoked Revoke
 Context: New Enter Exit Global GetSecurityToken SetSecurityToken UseDefaultSecurityToken
 Function: New Call NewInstance GetName SetName GetScriptLineNumber GetScriptColumnNumber ScriptId
 FunctionCallbackInfo: GetIsolate Data NewTarget This Get Length IsConstructCall GetReturnValue
+PropertyCallbackInfo: GetIsolate Data Holder GetReturnValue ShouldThrowOnError
 ReturnValue__Value: Set Set__Bool Set__Int32 Set__Uint32 Set__Double SetNull SetUndefined
   SetEmptyString Get
 TryCatch: HasCaught CanContinue HasTerminated Exception StackTrace Message Reset ReThrow IsVerbose
@@ -82,10 +86,30 @@ Module: GetStatus GetException GetModuleRequests SourceOffsetToLocation GetModul
   GetIdentityHash ScriptId Evaluate IsGraphAsync IsSourceTextModule IsSyntheticModule
   CreateSyntheticModule SetSyntheticModuleExport
 ModuleRequest: GetSpecifier GetPhase GetSourceOffset GetImportAttributes
-ArrayBuffer: New__with_byte_length ByteLength Detach IsDetachable WasDetached
+ArrayBuffer: New__with_byte_length ByteLength Detach IsDetachable WasDetached MaybeNew
+  IsResizableByUserJavaScript IsImmutable SetDetachKey
+SharedArrayBuffer: New__with_byte_length ByteLength
+DataView: New New__with_shared_buffer
+TypedArray: Length
 ArrayBufferView: Buffer ByteLength ByteOffset CopyContents
-Uint8Array: New
+Uint8Array: New New__with_shared_buffer
+Uint8ClampedArray: New New__with_shared_buffer
+Int8Array: New New__with_shared_buffer
+Uint16Array: New New__with_shared_buffer
+Int16Array: New New__with_shared_buffer
+Uint32Array: New New__with_shared_buffer
+Int32Array: New New__with_shared_buffer
+Float16Array: New New__with_shared_buffer
+Float32Array: New New__with_shared_buffer
+Float64Array: New New__with_shared_buffer
+BigUint64Array: New New__with_shared_buffer
+BigInt64Array: New New__with_shared_buffer
 """
+# The expansion of `EACH_TYPED_ARRAY` in rusty_v8's src/binding.hpp.
+TYPED_ARRAYS = [
+    "Uint8Array", "Uint8ClampedArray", "Int8Array", "Uint16Array", "Int16Array", "Uint32Array",
+    "Int32Array", "Float16Array", "Float32Array", "Float64Array", "BigUint64Array", "BigInt64Array",
+]
 FREE = ["Null", "Undefined"]
 
 # Pointer parameters that may be NULL, besides those named `*_or_null`.
@@ -95,13 +119,17 @@ NULLABLE = {
     ("FunctionTemplate__New", "c_functions"), ("Symbol__New", "description"),
     ("Private__New", "name"), ("Private__ForApi", "name"), ("ArrayBuffer__Detach", "key"),
     ("String__WriteUtf8_v2", "processed_characters_return"),
+    ("Template__SetNativeDataProperty", "setter"), ("Object__SetAccessor", "setter"),
+    ("ObjectTemplate__SetAccessorProperty", "getter"), ("ObjectTemplate__SetAccessorProperty", "setter"),
+    ("FunctionTemplate__SetAccessorProperty", "getter"),
+    ("FunctionTemplate__SetAccessorProperty", "setter"),
 }
 # Calls that return NULL although the C++ definition does not convert a `MaybeLocal`.
 NULL_RESULTS = {
     "TryCatch__Exception", "TryCatch__Message", "TryCatch__ReThrow", "Exception__GetStackTrace",
     "StackFrame__GetScriptName", "StackFrame__GetFunctionName", "Message__GetStackTrace", "ArrayBufferView__Buffer",
     "Object__PreviewEntries", "String__Concat", "bv8_script_compile", "bv8_module_compile",
-    "bv8_string_new", "StackTrace__CurrentStackTrace",
+    "bv8_string_new", "StackTrace__CurrentStackTrace", "bv8_backing_store_new",
 }
 SCALARS = {
     "bool": "bool", "int": "i32", "int32_t": "i32", "uint32_t": "u32", "int64_t": "i64",
@@ -111,7 +139,7 @@ ENUMS = {
     "MicrotasksPolicy", "KeyCollectionMode", "PropertyFilter", "IndexFilter", "KeyConversionMode",
     "PropertyAttribute", "IntegrityLevel", "ConstructorBehavior", "SideEffectType",
     "RegExp::Flags", "Promise::PromiseState", "Module::Status", "ModuleImportPhase",
-    "Isolate::GarbageCollectionType",
+    "Isolate::GarbageCollectionType", "Intrinsic", "BackingStoreInitializationMode",
 }
 STRUCTS = {
     "HandleScope": "HandleScopeBuffer", "ReturnValue<Value>": "ReturnSlot", "Location": "Location",
@@ -122,9 +150,13 @@ STRUCTS = {
 HANDLES = {
     "Isolate": "IsolatePtr", "TryCatch": "TryCatchPtr",
     "FunctionCallbackInfo<Value>": "FunctionCallbackInfo", "Annex": "AnnexPtr",
+    "PropertyCallbackInfo<Value>": "PropertyCallbackInfo", "StoreRef": "BackingStorePtr",
 }
 CALLBACKS = {
     "FunctionCallback": "std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>",
+    "AccessorNameGetterCallback": "std.ffi.CFn<fn(v8.Raw, v8.PropertyCallbackInfo) -> ()>",
+    "RustAccessorNameSetterCallback":
+        "std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.PropertyCallbackInfo) -> ()>",
     "Module::SyntheticModuleEvaluationSteps":
         "std.ffi.CFn<fn(v8.Raw, v8.Raw) -> Option<v8.Raw>>",
     "ResolveModuleCallback":
@@ -181,7 +213,8 @@ def parameter(function, text):
             return f"{label}: Option<std.ffi.MutPtr<{SCALARS[base]}>>", None
         return f"{'mut ' if pointer else ''}{label}: {SCALARS[base]}", None
     if base in CALLBACKS:
-        return f"{label}: {CALLBACKS[base]}", None
+        callback = CALLBACKS[base]
+        return f"{label}: {f'Option<{callback}>' if nullable else callback}", None
     if base in ENUMS and not pointer:
         return f"{label}: i32", None
     if base in STRUCTS:
@@ -240,7 +273,7 @@ def expand_macros(source):
         template = match[1].replace("\\\n", "\n")
         names = re.findall(r"V\((\w+)\)", match[2])
         if names == ["V"] or not names:
-            names = ["Uint8Array"]
+            names = TYPED_ARRAYS
         for name in names:
             out.append(re.sub(r"[ \t]+", " ", template.replace("##NAME##", name)
                               .replace("Get##NAME", f"Get{name}").replace("NAME", name)))

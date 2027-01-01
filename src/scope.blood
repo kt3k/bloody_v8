@@ -295,6 +295,77 @@ pub fn ReturnValue.get<C>(mut rv: v8.ReturnValue, s: v8.Scope<C>) -> v8.Local<v8
     wrap(s, v8.Sys.return_value_value_get(mut rv.slot))
 }
 
+/// The arguments of an accessor callback, as V8 passes them.
+@derive(Copy)
+@repr(transparent)
+pub struct PropertyCallbackInfo { priv raw: u64 }
+
+/// What an accessor callback knows besides the property and the value.
+pub struct PropertyCallbackArguments { priv info: v8.PropertyCallbackInfo, priv anchor: view v8.Anchor }
+
+/// Runs the body of a getter. Leave the value in the `ReturnValue`, or throw an exception.
+///
+/// ```blood
+/// @c_fn("app_get_version")
+/// pub fn get_version(key: v8.Raw, info: v8.PropertyCallbackInfo) needs { v8.Sys } {
+///     v8.getter_scope(key, info) { _s, _key, _args, rv => rv.set_int32(1) }
+/// }
+/// ```
+pub fn getter_scope(
+    key: v8.Raw,
+    info: v8.PropertyCallbackInfo,
+    body: (mut v8.Scope<v8.InContext>, v8.Local<v8.Name>, v8.PropertyCallbackArguments, mut v8.ReturnValue) -> (),
+) needs { v8.Sys } {
+    let isolate = v8.Sys.property_callback_info_get_isolate(info)
+    let buffer = v8.HandleScopeBuffer { a: 0, b: 0, c: 0 }
+    v8.Sys.handle_scope_construct(mut buffer, isolate)
+    defer v8.Sys.handle_scope_destruct(mut buffer)
+    let anchor = v8.Anchor { marker: 0 }
+    let name = v8.Local<v8.Name> { raw: key, scope: anchor }
+    let args = v8.PropertyCallbackArguments { info, anchor }
+    let s = v8.Scope<v8.InContext> { isolate, context: v8.Sys.isolate_get_current_context(isolate), anchor, open: 0 }
+    defer Scope.end(move s)
+    let slot = v8.Sys.property_callback_info_get_return_value(info)
+    let rv = v8.ReturnValue { slot: v8.ReturnSlot { slot: slot.raw } }
+    defer ReturnValue.end(move rv)
+    body(mut s, name, args, mut rv)
+}
+
+/// Runs the body of a setter, which gets the property and the new value.
+pub fn setter_scope(
+    key: v8.Raw,
+    value: v8.Raw,
+    info: v8.PropertyCallbackInfo,
+    body: (mut v8.Scope<v8.InContext>, v8.Local<v8.Name>, v8.Local<v8.Value>, v8.PropertyCallbackArguments) -> (),
+) needs { v8.Sys } {
+    let isolate = v8.Sys.property_callback_info_get_isolate(info)
+    let buffer = v8.HandleScopeBuffer { a: 0, b: 0, c: 0 }
+    v8.Sys.handle_scope_construct(mut buffer, isolate)
+    defer v8.Sys.handle_scope_destruct(mut buffer)
+    let anchor = v8.Anchor { marker: 0 }
+    let name = v8.Local<v8.Name> { raw: key, scope: anchor }
+    let new_value = v8.Local<v8.Value> { raw: value, scope: anchor }
+    let args = v8.PropertyCallbackArguments { info, anchor }
+    let s = v8.Scope<v8.InContext> { isolate, context: v8.Sys.isolate_get_current_context(isolate), anchor, open: 0 }
+    defer Scope.end(move s)
+    body(mut s, name, new_value, args)
+}
+
+/// The object that has the accessor. With inheritance, this is not always the receiver.
+pub fn PropertyCallbackArguments.holder(args: v8.PropertyCallbackArguments) -> v8.Local<v8.Object> needs { v8.Sys } {
+    v8.Local<v8.Object> { raw: v8.Sys.property_callback_info_holder(args.info), scope: args.anchor }
+}
+
+/// `AccessorConfiguration.data`, or `undefined`.
+pub fn PropertyCallbackArguments.data(args: v8.PropertyCallbackArguments) -> v8.Local<v8.Value> needs { v8.Sys } {
+    v8.Local<v8.Value> { raw: v8.Sys.property_callback_info_data(args.info), scope: args.anchor }
+}
+
+/// Whether a setter that fails should throw, as in strict mode.
+pub fn PropertyCallbackArguments.should_throw_on_error(args: v8.PropertyCallbackArguments) -> bool needs { v8.Sys } {
+    v8.Sys.property_callback_info_should_throw_on_error(args.info)
+}
+
 /// What V8 asks a module resolver for.
 pub struct ModuleRequestArguments {
     /// The text after `from` or `import`.

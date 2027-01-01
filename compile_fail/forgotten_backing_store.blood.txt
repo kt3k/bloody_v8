@@ -1,0 +1,7 @@
+// expect: linear_not_consumed
+namespace compile_fail
+
+pub fn case() needs { v8.Sys } {
+    let store = v8.ArrayBuffer.new_resizable_backing_store(0, 8)
+    assert store.byte_length() == 0
+}

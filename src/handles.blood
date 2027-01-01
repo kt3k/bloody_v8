@@ -21,6 +21,11 @@ pub struct TryCatchPtr { priv raw: u64 }
 @repr(transparent)
 pub struct AnnexPtr { priv raw: u64 }
 
+/// One reference to a backing store, allocated by `src/shim.c`.
+@derive(Copy)
+@repr(transparent)
+pub struct BackingStorePtr { priv raw: u64 }
+
 /// The internals of a `v8::ReturnValue`.
 @derive(Copy)
 @repr(transparent)

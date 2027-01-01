@@ -24,6 +24,12 @@ pub trait IsObject { fn is_object() -> bool }
 /// Types that derive from `v8::Template`.
 pub trait IsTemplate { fn is_template() -> bool }
 
+/// Types that derive from `v8::ArrayBufferView`: typed arrays and `v8.DataView`.
+pub trait IsArrayBufferView { fn is_array_buffer_view() -> bool }
+
+/// Types that derive from `v8::TypedArray`.
+pub trait IsTypedArray { fn is_typed_array() -> bool }
+
 /// Types that V8 can check at run time, for `try_from`.
 pub trait HasKind { fn kind() -> v8.Kind }
 
@@ -55,6 +61,20 @@ pub enum Kind {
     Set
     TypedArray
     Uint8Array
+    External
+    SharedArrayBuffer
+    DataView
+    Uint8ClampedArray
+    Int8Array
+    Uint16Array
+    Int16Array
+    Uint32Array
+    Int32Array
+    Float16Array
+    Float32Array
+    Float64Array
+    BigUint64Array
+    BigInt64Array
     Context
     FixedArray
     FunctionTemplate
@@ -259,6 +279,7 @@ pub struct ArrayBufferView { priv marker: u8 }
 impl v8.IsData for v8.ArrayBufferView { fn is_data() -> bool { true } }
 impl v8.IsValue for v8.ArrayBufferView { fn is_value() -> bool { true } }
 impl v8.IsObject for v8.ArrayBufferView { fn is_object() -> bool { true } }
+impl v8.IsArrayBufferView for v8.ArrayBufferView { fn is_array_buffer_view() -> bool { true } }
 impl v8.HasKind for v8.ArrayBufferView { fn kind() -> v8.Kind { .ArrayBufferView } }
 
 /// Returns the same handle as an `ArrayBufferView`, or `.None` if it is not one.
@@ -383,6 +404,8 @@ pub struct TypedArray { priv marker: u8 }
 impl v8.IsData for v8.TypedArray { fn is_data() -> bool { true } }
 impl v8.IsValue for v8.TypedArray { fn is_value() -> bool { true } }
 impl v8.IsObject for v8.TypedArray { fn is_object() -> bool { true } }
+impl v8.IsArrayBufferView for v8.TypedArray { fn is_array_buffer_view() -> bool { true } }
+impl v8.IsTypedArray for v8.TypedArray { fn is_typed_array() -> bool { true } }
 impl v8.HasKind for v8.TypedArray { fn kind() -> v8.Kind { .TypedArray } }
 
 /// Returns the same handle as a `TypedArray`, or `.None` if it is not one.
@@ -396,10 +419,216 @@ pub struct Uint8Array { priv marker: u8 }
 impl v8.IsData for v8.Uint8Array { fn is_data() -> bool { true } }
 impl v8.IsValue for v8.Uint8Array { fn is_value() -> bool { true } }
 impl v8.IsObject for v8.Uint8Array { fn is_object() -> bool { true } }
+impl v8.IsArrayBufferView for v8.Uint8Array { fn is_array_buffer_view() -> bool { true } }
+impl v8.IsTypedArray for v8.Uint8Array { fn is_typed_array() -> bool { true } }
 impl v8.HasKind for v8.Uint8Array { fn kind() -> v8.Kind { .Uint8Array } }
 
 /// Returns the same handle as a `Uint8Array`, or `.None` if it is not one.
 pub fn Uint8Array.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Uint8Array>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::External` class: a number that JavaScript can hold but not read.
+pub struct External { priv marker: u8 }
+
+impl v8.IsData for v8.External { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.External { fn is_value() -> bool { true } }
+impl v8.HasKind for v8.External { fn kind() -> v8.Kind { .External } }
+
+/// Returns the same handle as an `External`, or `.None` if it is not one.
+pub fn External.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.External>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::SharedArrayBuffer` class.
+pub struct SharedArrayBuffer { priv marker: u8 }
+
+impl v8.IsData for v8.SharedArrayBuffer { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.SharedArrayBuffer { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.SharedArrayBuffer { fn is_object() -> bool { true } }
+impl v8.HasKind for v8.SharedArrayBuffer { fn kind() -> v8.Kind { .SharedArrayBuffer } }
+
+/// Returns the same handle as a `SharedArrayBuffer`, or `.None` if it is not one.
+pub fn SharedArrayBuffer.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.SharedArrayBuffer>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::DataView` class.
+pub struct DataView { priv marker: u8 }
+
+impl v8.IsData for v8.DataView { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.DataView { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.DataView { fn is_object() -> bool { true } }
+impl v8.IsArrayBufferView for v8.DataView { fn is_array_buffer_view() -> bool { true } }
+impl v8.HasKind for v8.DataView { fn kind() -> v8.Kind { .DataView } }
+
+/// Returns the same handle as a `DataView`, or `.None` if it is not one.
+pub fn DataView.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.DataView>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Uint8ClampedArray` class.
+pub struct Uint8ClampedArray { priv marker: u8 }
+
+impl v8.IsData for v8.Uint8ClampedArray { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Uint8ClampedArray { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.Uint8ClampedArray { fn is_object() -> bool { true } }
+impl v8.IsArrayBufferView for v8.Uint8ClampedArray { fn is_array_buffer_view() -> bool { true } }
+impl v8.IsTypedArray for v8.Uint8ClampedArray { fn is_typed_array() -> bool { true } }
+impl v8.HasKind for v8.Uint8ClampedArray { fn kind() -> v8.Kind { .Uint8ClampedArray } }
+
+/// Returns the same handle as a `Uint8ClampedArray`, or `.None` if it is not one.
+pub fn Uint8ClampedArray.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Uint8ClampedArray>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Int8Array` class.
+pub struct Int8Array { priv marker: u8 }
+
+impl v8.IsData for v8.Int8Array { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Int8Array { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.Int8Array { fn is_object() -> bool { true } }
+impl v8.IsArrayBufferView for v8.Int8Array { fn is_array_buffer_view() -> bool { true } }
+impl v8.IsTypedArray for v8.Int8Array { fn is_typed_array() -> bool { true } }
+impl v8.HasKind for v8.Int8Array { fn kind() -> v8.Kind { .Int8Array } }
+
+/// Returns the same handle as a `Int8Array`, or `.None` if it is not one.
+pub fn Int8Array.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Int8Array>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Uint16Array` class.
+pub struct Uint16Array { priv marker: u8 }
+
+impl v8.IsData for v8.Uint16Array { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Uint16Array { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.Uint16Array { fn is_object() -> bool { true } }
+impl v8.IsArrayBufferView for v8.Uint16Array { fn is_array_buffer_view() -> bool { true } }
+impl v8.IsTypedArray for v8.Uint16Array { fn is_typed_array() -> bool { true } }
+impl v8.HasKind for v8.Uint16Array { fn kind() -> v8.Kind { .Uint16Array } }
+
+/// Returns the same handle as a `Uint16Array`, or `.None` if it is not one.
+pub fn Uint16Array.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Uint16Array>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Int16Array` class.
+pub struct Int16Array { priv marker: u8 }
+
+impl v8.IsData for v8.Int16Array { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Int16Array { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.Int16Array { fn is_object() -> bool { true } }
+impl v8.IsArrayBufferView for v8.Int16Array { fn is_array_buffer_view() -> bool { true } }
+impl v8.IsTypedArray for v8.Int16Array { fn is_typed_array() -> bool { true } }
+impl v8.HasKind for v8.Int16Array { fn kind() -> v8.Kind { .Int16Array } }
+
+/// Returns the same handle as a `Int16Array`, or `.None` if it is not one.
+pub fn Int16Array.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Int16Array>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Uint32Array` class.
+pub struct Uint32Array { priv marker: u8 }
+
+impl v8.IsData for v8.Uint32Array { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Uint32Array { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.Uint32Array { fn is_object() -> bool { true } }
+impl v8.IsArrayBufferView for v8.Uint32Array { fn is_array_buffer_view() -> bool { true } }
+impl v8.IsTypedArray for v8.Uint32Array { fn is_typed_array() -> bool { true } }
+impl v8.HasKind for v8.Uint32Array { fn kind() -> v8.Kind { .Uint32Array } }
+
+/// Returns the same handle as a `Uint32Array`, or `.None` if it is not one.
+pub fn Uint32Array.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Uint32Array>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Int32Array` class.
+pub struct Int32Array { priv marker: u8 }
+
+impl v8.IsData for v8.Int32Array { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Int32Array { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.Int32Array { fn is_object() -> bool { true } }
+impl v8.IsArrayBufferView for v8.Int32Array { fn is_array_buffer_view() -> bool { true } }
+impl v8.IsTypedArray for v8.Int32Array { fn is_typed_array() -> bool { true } }
+impl v8.HasKind for v8.Int32Array { fn kind() -> v8.Kind { .Int32Array } }
+
+/// Returns the same handle as a `Int32Array`, or `.None` if it is not one.
+pub fn Int32Array.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Int32Array>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Float16Array` class.
+pub struct Float16Array { priv marker: u8 }
+
+impl v8.IsData for v8.Float16Array { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Float16Array { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.Float16Array { fn is_object() -> bool { true } }
+impl v8.IsArrayBufferView for v8.Float16Array { fn is_array_buffer_view() -> bool { true } }
+impl v8.IsTypedArray for v8.Float16Array { fn is_typed_array() -> bool { true } }
+impl v8.HasKind for v8.Float16Array { fn kind() -> v8.Kind { .Float16Array } }
+
+/// Returns the same handle as a `Float16Array`, or `.None` if it is not one.
+pub fn Float16Array.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Float16Array>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Float32Array` class.
+pub struct Float32Array { priv marker: u8 }
+
+impl v8.IsData for v8.Float32Array { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Float32Array { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.Float32Array { fn is_object() -> bool { true } }
+impl v8.IsArrayBufferView for v8.Float32Array { fn is_array_buffer_view() -> bool { true } }
+impl v8.IsTypedArray for v8.Float32Array { fn is_typed_array() -> bool { true } }
+impl v8.HasKind for v8.Float32Array { fn kind() -> v8.Kind { .Float32Array } }
+
+/// Returns the same handle as a `Float32Array`, or `.None` if it is not one.
+pub fn Float32Array.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Float32Array>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::Float64Array` class.
+pub struct Float64Array { priv marker: u8 }
+
+impl v8.IsData for v8.Float64Array { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.Float64Array { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.Float64Array { fn is_object() -> bool { true } }
+impl v8.IsArrayBufferView for v8.Float64Array { fn is_array_buffer_view() -> bool { true } }
+impl v8.IsTypedArray for v8.Float64Array { fn is_typed_array() -> bool { true } }
+impl v8.HasKind for v8.Float64Array { fn kind() -> v8.Kind { .Float64Array } }
+
+/// Returns the same handle as a `Float64Array`, or `.None` if it is not one.
+pub fn Float64Array.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.Float64Array>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::BigUint64Array` class.
+pub struct BigUint64Array { priv marker: u8 }
+
+impl v8.IsData for v8.BigUint64Array { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.BigUint64Array { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.BigUint64Array { fn is_object() -> bool { true } }
+impl v8.IsArrayBufferView for v8.BigUint64Array { fn is_array_buffer_view() -> bool { true } }
+impl v8.IsTypedArray for v8.BigUint64Array { fn is_typed_array() -> bool { true } }
+impl v8.HasKind for v8.BigUint64Array { fn kind() -> v8.Kind { .BigUint64Array } }
+
+/// Returns the same handle as a `BigUint64Array`, or `.None` if it is not one.
+pub fn BigUint64Array.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.BigUint64Array>> needs { v8.Sys } {
+    checked_cast(handle)
+}
+
+/// The `v8::BigInt64Array` class.
+pub struct BigInt64Array { priv marker: u8 }
+
+impl v8.IsData for v8.BigInt64Array { fn is_data() -> bool { true } }
+impl v8.IsValue for v8.BigInt64Array { fn is_value() -> bool { true } }
+impl v8.IsObject for v8.BigInt64Array { fn is_object() -> bool { true } }
+impl v8.IsArrayBufferView for v8.BigInt64Array { fn is_array_buffer_view() -> bool { true } }
+impl v8.IsTypedArray for v8.BigInt64Array { fn is_typed_array() -> bool { true } }
+impl v8.HasKind for v8.BigInt64Array { fn kind() -> v8.Kind { .BigInt64Array } }
+
+/// Returns the same handle as a `BigInt64Array`, or `.None` if it is not one.
+pub fn BigInt64Array.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.BigInt64Array>> needs { v8.Sys } {
     checked_cast(handle)
 }
 
@@ -424,6 +653,12 @@ impl v8.HasKind for v8.FixedArray { fn kind() -> v8.Kind { .FixedArray } }
 pub fn FixedArray.try_from<T: v8.IsData>(handle: v8.Local<T>) -> Option<v8.Local<v8.FixedArray>> needs { v8.Sys } {
     checked_cast(handle)
 }
+
+/// The `v8::Template` class.
+pub struct Template { priv marker: u8 }
+
+impl v8.IsData for v8.Template { fn is_data() -> bool { true } }
+impl v8.IsTemplate for v8.Template { fn is_template() -> bool { true } }
 
 /// The `v8::FunctionTemplate` class.
 pub struct FunctionTemplate { priv marker: u8 }
@@ -540,6 +775,20 @@ priv fn has_kind(raw: v8.Raw, kind: v8.Kind) -> bool needs { v8.Sys } {
         .Set => v8.Sys.data_is_value(raw) && v8.Sys.value_is_set(raw)
         .TypedArray => v8.Sys.data_is_value(raw) && v8.Sys.value_is_typed_array(raw)
         .Uint8Array => v8.Sys.data_is_value(raw) && v8.Sys.value_is_uint8_array(raw)
+        .External => v8.Sys.data_is_value(raw) && v8.Sys.value_is_external(raw)
+        .SharedArrayBuffer => v8.Sys.data_is_value(raw) && v8.Sys.value_is_shared_array_buffer(raw)
+        .DataView => v8.Sys.data_is_value(raw) && v8.Sys.value_is_data_view(raw)
+        .Uint8ClampedArray => v8.Sys.data_is_value(raw) && v8.Sys.value_is_uint8_clamped_array(raw)
+        .Int8Array => v8.Sys.data_is_value(raw) && v8.Sys.value_is_int8_array(raw)
+        .Uint16Array => v8.Sys.data_is_value(raw) && v8.Sys.value_is_uint16_array(raw)
+        .Int16Array => v8.Sys.data_is_value(raw) && v8.Sys.value_is_int16_array(raw)
+        .Uint32Array => v8.Sys.data_is_value(raw) && v8.Sys.value_is_uint32_array(raw)
+        .Int32Array => v8.Sys.data_is_value(raw) && v8.Sys.value_is_int32_array(raw)
+        .Float16Array => v8.Sys.data_is_value(raw) && v8.Sys.value_is_float16_array(raw)
+        .Float32Array => v8.Sys.data_is_value(raw) && v8.Sys.value_is_float32_array(raw)
+        .Float64Array => v8.Sys.data_is_value(raw) && v8.Sys.value_is_float64_array(raw)
+        .BigUint64Array => v8.Sys.data_is_value(raw) && v8.Sys.value_is_big_uint64_array(raw)
+        .BigInt64Array => v8.Sys.data_is_value(raw) && v8.Sys.value_is_big_int64_array(raw)
         .Context => v8.Sys.data_is_context(raw)
         .FixedArray => v8.Sys.data_is_fixed_array(raw)
         .FunctionTemplate => v8.Sys.data_is_function_template(raw)

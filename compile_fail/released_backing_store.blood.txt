@@ -1,0 +1,8 @@
+// expect: use_after_move
+namespace compile_fail
+
+pub fn case() -> u64 needs { v8.Sys } {
+    let store = v8.ArrayBuffer.new_resizable_backing_store(0, 8)
+    v8.BackingStore.release(move store)
+    store.byte_length()
+}

@@ -1,0 +1,484 @@
+// Ported from rusty_v8's tests/test_api.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+//
+// rusty_v8 lends the bytes of a backing store as a slice. Here `read`, `write`, `get`, `set` and
+// `to_vec` copy them, so its tests of that slice are tests of these functions.
+namespace v8_tests
+
+const DIGITS: [u8; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+
+test "array_buffer" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let ab = v8.ArrayBuffer.new(s, 42)
+            assert v8.ArrayBuffer.byte_length(ab) == 42
+            assert !v8.ArrayBuffer.was_detached(ab)
+            assert v8.ArrayBuffer.is_detachable(ab)
+
+            // Reading and writing is ours.
+            assert v8.ArrayBuffer.write(ab, 2, DIGITS) == 10
+            let out: [u8; 10] = [0; 10]
+            assert v8.ArrayBuffer.read(ab, 2, mut out) == 10
+            assert out == DIGITS
+            // Reads and writes stop at the end of the buffer.
+            assert v8.ArrayBuffer.write(ab, 40, DIGITS) == 2
+            assert v8.ArrayBuffer.read(ab, 41, mut out) == 1
+            assert out[0] == 1
+            assert v8.ArrayBuffer.read(ab, 100, mut out) == 0
+
+            assert v8.ArrayBuffer.detach(ab) == .Some(true)
+            assert v8.ArrayBuffer.byte_length(ab) == 0
+            assert v8.ArrayBuffer.was_detached(ab)
+            assert v8.ArrayBuffer.read(ab, 0, mut out) == 0
+            assert v8.ArrayBuffer.detach(ab) == .Some(true) // Calling it twice should be a no-op.
+
+            // detecting if it was detached on a zero-length ArrayBuffer should work
+            let empty_ab = v8.ArrayBuffer.new(s, 0)
+            assert !v8.ArrayBuffer.was_detached(empty_ab)
+            assert v8.ArrayBuffer.detach(empty_ab) == .Some(true)
+            assert v8.ArrayBuffer.was_detached(empty_ab)
+
+            let bs = v8.ArrayBuffer.new_backing_store(s, 84)
+            defer v8.BackingStore.release(move bs)
+            assert bs.byte_length() == 84
+            assert !bs.is_shared()
+
+            let bs_1 = v8.ArrayBuffer.new_backing_store_from_bytes(DIGITS)
+            defer v8.BackingStore.release(move bs_1)
+            assert bs_1.byte_length() == 10
+            assert !bs_1.is_shared()
+            assert bs_1.get(0) == .Some(0)
+            assert bs_1.get(9) == .Some(9)
+            assert bs_1.get(10) is .None
+            assert !bs_1.set(10, 1)
+
+            let ab = v8.ArrayBuffer.with_backing_store(s, bs_1)
+            let bs_2 = v8.ArrayBuffer.get_backing_store(ab)
+            defer v8.BackingStore.release(move bs_2)
+            assert bs_2.byte_length() == 10
+            assert bs_2.get(0) == .Some(0)
+            assert bs_2.get(9) == .Some(9)
+            // Both refer to the same memory.
+            assert bs_1.set(3, 33)
+            assert bs_2.get(3) == .Some(33)
+
+            // Empty
+            let ab = v8.ArrayBuffer.new(s, 0)
+            assert v8.ArrayBuffer.byte_length(ab) == 0
+            let bs_3 = v8.ArrayBuffer.get_backing_store(ab)
+            defer v8.BackingStore.release(move bs_3)
+            assert !bs_3.is_shared()
+        }
+    }
+}
+
+// rusty_v8 reproduces this with a custom allocator and counts its references. Here the allocator is
+// internal. The test fails if it is freed together with the isolate.
+test "backing_store_segfault" {
+    provide { v8.Sys } {
+        let isolate = v8.Isolate.new(.{})
+        let bs = isolate.scope { s =>
+            let context = v8.Context.new(s)
+            s.enter(context) { s =>
+                let ab = v8.ArrayBuffer.new(s, 10)
+                assert v8.ArrayBuffer.write(ab, 0, DIGITS) == 10
+                v8.ArrayBuffer.get_backing_store(ab)
+            }
+        }
+        v8.Isolate.dispose(move isolate)
+        assert bs.use_count() == 1
+        assert bs.to_vec() == DIGITS
+        v8.BackingStore.release(move bs) // Error occurred here.
+    }
+}
+
+test "resizable_backing_store_deref" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let value = eval(s, "globalThis.rab = new ArrayBuffer(1 << 20, { maxByteLength: 1 << 20 }); rab").get()?
+            let bs = v8.ArrayBuffer.get_backing_store(v8.ArrayBuffer.try_from(value).get()?)
+            defer v8.BackingStore.release(move bs)
+            assert bs.is_resizable_by_user_javascript()
+            assert bs.byte_length() == 1 << 20
+            assert bs.set((1 << 20) - 1, 42)
+            assert eval(s, "rab.resize(0)") is .Some(_)
+            assert bs.byte_length() == 0
+            assert bs.get(0) is .None
+            assert bs.to_vec().len() == 0
+        }?
+    }
+}
+
+test "growable_shared_backing_store_deref" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let value = eval(s, "globalThis.gsab = new SharedArrayBuffer(16, { maxByteLength: 1 << 20 }); gsab").get()?
+            let bs = v8.SharedArrayBuffer.get_backing_store(v8.SharedArrayBuffer.try_from(value).get()?)
+            defer v8.BackingStore.release(move bs)
+            assert bs.is_shared()
+            assert bs.is_resizable_by_user_javascript()
+            assert bs.to_vec().len() == 16
+            assert bs.set(15, 7)
+            assert eval(s, "gsab.grow(1 << 20)") is .Some(_)
+            assert bs.byte_length() == 1 << 20
+            assert bs.get(15) == .Some(7)
+        }?
+    }
+}
+
+test "array_buffer_with_shared_backing_store" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let ab1 = v8.ArrayBuffer.new(s, 42)
+            let bs1 = v8.ArrayBuffer.get_backing_store(ab1)
+            assert bs1.byte_length() == 42
+            assert bs1.use_count() == 2
+            let bs2 = v8.ArrayBuffer.get_backing_store(ab1)
+            assert bs1.use_count() == 3
+            assert bs2.use_count() == 3
+            let bs3 = v8.ArrayBuffer.get_backing_store(ab1)
+            assert bs3.use_count() == 4
+
+            v8.BackingStore.release(move bs2)
+            assert bs1.use_count() == 3
+            assert bs3.use_count() == 3
+            v8.BackingStore.release(move bs1)
+            assert bs3.use_count() == 2
+
+            let ab2 = v8.ArrayBuffer.with_backing_store(s, bs3)
+            assert v8.ArrayBuffer.byte_length(ab2) == 42
+            assert bs3.use_count() == 3
+            let bs4 = v8.ArrayBuffer.get_backing_store(ab2)
+            assert bs4.use_count() == 4
+            let bs5 = bs4.share()
+            assert bs3.use_count() == 5
+            assert bs5.use_count() == 5
+
+            v8.BackingStore.release(move bs3)
+            assert bs4.use_count() == 4
+            v8.BackingStore.release(move bs4)
+            assert bs5.use_count() == 3
+            v8.BackingStore.release(move bs5)
+        }
+    }
+}
+
+test "deref_empty_backing_store" {
+    provide { v8.Sys } {
+        with_isolate { s =>
+            let bs = v8.ArrayBuffer.new_backing_store(s, 0)
+            defer v8.BackingStore.release(move bs)
+            assert bs.to_vec().len() == 0
+            assert bs.write(0, DIGITS) == 0
+        }
+    }
+}
+
+test "shared_array_buffer" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let sab = v8.SharedArrayBuffer.new(s, 16)
+            let bs_1 = v8.SharedArrayBuffer.get_backing_store(sab)
+            defer v8.BackingStore.release(move bs_1)
+            assert bs_1.set(5, 12)
+            assert bs_1.set(12, 52)
+            set_global(s, "shared", sab)
+            assert eval_int(s, r"sharedBytes = new Uint8Array(shared);
+                sharedBytes[2] = 16;
+                sharedBytes[14] = 62;
+                sharedBytes[5] + sharedBytes[12]") == .Some(64)
+            assert bs_1.get(2) == .Some(16)
+            assert bs_1.get(14) == .Some(62)
+
+            let bs_2 = v8.SharedArrayBuffer.new_backing_store_from_bytes(DIGITS)
+            defer v8.BackingStore.release(move bs_2)
+            assert bs_2.byte_length() == 10
+            assert bs_2.is_shared()
+            let bs_3 = v8.SharedArrayBuffer.get_backing_store(v8.SharedArrayBuffer.with_backing_store(s, bs_2))
+            defer v8.BackingStore.release(move bs_3)
+            assert bs_3.to_vec() == DIGITS
+
+            // Empty
+            let empty = v8.SharedArrayBuffer.new(s, 0)
+            assert v8.SharedArrayBuffer.byte_length(empty) == 0
+            let bs_4 = v8.SharedArrayBuffer.get_backing_store(empty)
+            defer v8.BackingStore.release(move bs_4)
+            assert bs_4.is_shared()
+        }
+    }
+}
+
+test "backing_store_from_empty_vec" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let store = v8.ArrayBuffer.new_backing_store_from_bytes(Vec<u8>.new())
+            defer v8.BackingStore.release(move store)
+            assert v8.ArrayBuffer.byte_length(v8.ArrayBuffer.with_backing_store(s, store)) == 0
+        }
+    }
+}
+
+test "backing_store_data" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let bytes: [u8; 5] = [1, 2, 3, 4, 5]
+            let store = v8.ArrayBuffer.new_backing_store_from_bytes(bytes)
+            defer v8.BackingStore.release(move store)
+            let buf = v8.ArrayBuffer.with_backing_store(s, store)
+            assert v8.ArrayBuffer.byte_length(buf) == 5
+            let out: [u8; 5] = [0; 5]
+            assert v8.ArrayBuffer.read(buf, 0, mut out) == 5
+            assert out == bytes
+        }
+    }
+}
+
+test "backing_store_resizable" {
+    provide { v8.Sys } {
+        // Before the first isolate of the test, as in rusty_v8.
+        let store_fixed = v8.ArrayBuffer.new_backing_store_from_bytes(DIGITS)
+        defer v8.BackingStore.release(move store_fixed)
+        assert !store_fixed.is_resizable_by_user_javascript()
+        with_context { s =>
+            let value = eval(s, "new ArrayBuffer(100, {maxByteLength: 200})").get()?
+            assert value.is_array_buffer()
+            let store_resizable = v8.ArrayBuffer.get_backing_store(v8.ArrayBuffer.try_from(value).get()?)
+            defer v8.BackingStore.release(move store_resizable)
+            assert store_resizable.is_resizable_by_user_javascript()
+        }?
+    }
+}
+
+// Uninitialized memory is left out: reading it would be undefined behavior.
+test "array_buffer_backing_store_modes" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let zeroed = v8.ArrayBuffer.new_backing_store_with_mode(s, 16, .ReturnNull).get()?
+            defer v8.BackingStore.release(move zeroed)
+            let zeros: [u8; 16] = [0; 16]
+            assert zeroed.to_vec() == zeros
+            assert !zeroed.is_shared()
+            match v8.ArrayBuffer.new_backing_store_with_mode(s, v8.MAX_BYTE_LENGTH + 1, .ReturnNull) {
+                .Some(store) => {
+                    v8.BackingStore.release(move store)
+                    assert false
+                }
+                .None => ()
+            }
+        }?
+    }
+}
+
+test "shared_array_buffer_backing_store_modes" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let zeroed = v8.SharedArrayBuffer.new_backing_store_with_mode(s, 8, .ReturnNull).get()?
+            defer v8.BackingStore.release(move zeroed)
+            let zeros: [u8; 8] = [0; 8]
+            assert zeroed.to_vec() == zeros
+            assert zeroed.is_shared()
+            match v8.SharedArrayBuffer.new_backing_store_with_mode(s, v8.MAX_BYTE_LENGTH + 1, .ReturnNull) {
+                .Some(store) => {
+                    v8.BackingStore.release(move store)
+                    assert false
+                }
+                .None => ()
+            }
+        }?
+    }
+}
+
+test "array_buffer_maybe_new" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let ab = v8.ArrayBuffer.maybe_new(s, 32).get()?
+            assert v8.ArrayBuffer.byte_length(ab) == 32
+            assert !v8.ArrayBuffer.is_resizable_by_user_javascript(ab)
+            assert !v8.ArrayBuffer.is_immutable(ab)
+            assert v8.ArrayBuffer.maybe_new(s, v8.MAX_BYTE_LENGTH + 1) is .None
+        }?
+    }
+}
+
+test "array_buffer_resizable_backing_store" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let bs = v8.ArrayBuffer.new_resizable_backing_store(8, 64)
+            defer v8.BackingStore.release(move bs)
+            assert bs.byte_length() == 8
+            assert bs.max_byte_length() == 64
+            assert bs.is_resizable_by_user_javascript()
+
+            let ab = v8.ArrayBuffer.with_backing_store(s, bs)
+            assert v8.ArrayBuffer.is_resizable_by_user_javascript(ab)
+            set_global(s, "ab", ab)
+            assert eval_int(s, "ab.maxByteLength") == .Some(64)
+            assert eval(s, "ab.resize(32)") is .Some(_)
+            assert v8.ArrayBuffer.byte_length(ab) == 32
+
+            // A non-resizable backing store reports its own length as the maximum.
+            let fixed = v8.ArrayBuffer.new_backing_store(s, 16)
+            defer v8.BackingStore.release(move fixed)
+            assert fixed.max_byte_length() == 16
+            assert !fixed.is_resizable_by_user_javascript()
+        }
+    }
+}
+
+test "typed_arrays_over_shared_array_buffer" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let sab = v8.SharedArrayBuffer.new(s, 64)
+            let u8a = v8.Uint8Array.new_with_shared_buffer(s, sab, 0, 8).get()?
+            assert v8.ArrayBufferView.byte_length(u8a) == 8
+            assert v8.TypedArray.length(u8a) == 8
+            let f64a = v8.Float64Array.new_with_shared_buffer(s, sab, 8, 4).get()?
+            assert v8.ArrayBufferView.byte_length(f64a) == 32
+            assert v8.ArrayBufferView.byte_offset(f64a) == 8
+            assert v8.TypedArray.length(f64a) == 4
+            let i32a = v8.Int32Array.new_with_shared_buffer(s, sab, 40, 4).get()?
+            assert v8.TypedArray.length(i32a) == 4
+            let big = v8.BigInt64Array.new_with_shared_buffer(s, sab, 56, 1).get()?
+            assert v8.TypedArray.length(big) == 1
+            let dv = v8.DataView.new_with_shared_buffer(s, sab, 16, 16).get()?
+            assert v8.ArrayBufferView.byte_offset(dv) == 16
+            assert v8.ArrayBufferView.byte_length(dv) == 16
+            assert v8.ArrayBufferView.buffer(u8a, s) is .None
+            assert v8.ArrayBufferView.shared_buffer(u8a, s).get()?.strict_equals(sab)
+
+            // Writes through the SharedArrayBuffer are visible in the views.
+            let bs = v8.SharedArrayBuffer.get_backing_store(sab)
+            defer v8.BackingStore.release(move bs)
+            assert bs.set(0, 123)
+            set_global(s, "u8", u8a)
+            assert eval_int(s, "u8[0]") == .Some(123)
+            assert eval(s, "u8.buffer instanceof SharedArrayBuffer").get()?.is_true()
+        }?
+    }
+}
+
+test "data_view" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let ab = v8.ArrayBuffer.new(s, 42)
+            let dv = v8.DataView.new(s, ab, 0, 42).get()?
+            assert dv.is_data_view()
+            assert v8.DataView.new(s, ab, 1, 42) is .None
+        }?
+    }
+}
+
+test "typed_array_constructors" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let ab = v8.ArrayBuffer.new(s, 8)
+
+            let t = v8.Uint8Array.new(s, ab, 0, 0).get()?
+            assert t.is_uint8_array()
+            assert v8.Uint8Array.try_from(t.to_value()) is .Some(_)
+            assert v8.TypedArray.length(t) == 0
+
+            let t = v8.Uint8ClampedArray.new(s, ab, 0, 0).get()?
+            assert t.is_uint8_clamped_array()
+            assert v8.Uint8ClampedArray.try_from(t.to_value()) is .Some(_)
+            assert v8.TypedArray.length(t) == 0
+
+            let t = v8.Int8Array.new(s, ab, 0, 0).get()?
+            assert t.is_int8_array()
+            assert v8.Int8Array.try_from(t.to_value()) is .Some(_)
+            assert v8.TypedArray.length(t) == 0
+
+            let t = v8.Uint16Array.new(s, ab, 0, 0).get()?
+            assert t.is_uint16_array()
+            assert v8.Uint16Array.try_from(t.to_value()) is .Some(_)
+            assert v8.TypedArray.length(t) == 0
+
+            let t = v8.Int16Array.new(s, ab, 0, 0).get()?
+            assert t.is_int16_array()
+            assert v8.Int16Array.try_from(t.to_value()) is .Some(_)
+            assert v8.TypedArray.length(t) == 0
+
+            let t = v8.Uint32Array.new(s, ab, 0, 0).get()?
+            assert t.is_uint32_array()
+            assert v8.Uint32Array.try_from(t.to_value()) is .Some(_)
+            assert v8.TypedArray.length(t) == 0
+
+            let t = v8.Int32Array.new(s, ab, 0, 0).get()?
+            assert t.is_int32_array()
+            assert v8.Int32Array.try_from(t.to_value()) is .Some(_)
+            assert v8.TypedArray.length(t) == 0
+
+            let t = v8.Float16Array.new(s, ab, 0, 0).get()?
+            assert t.is_float16_array()
+            assert v8.Float16Array.try_from(t.to_value()) is .Some(_)
+            assert v8.TypedArray.length(t) == 0
+
+            let t = v8.Float32Array.new(s, ab, 0, 0).get()?
+            assert t.is_float32_array()
+            assert v8.Float32Array.try_from(t.to_value()) is .Some(_)
+            assert v8.TypedArray.length(t) == 0
+
+            let t = v8.Float64Array.new(s, ab, 0, 0).get()?
+            assert t.is_float64_array()
+            assert v8.Float64Array.try_from(t.to_value()) is .Some(_)
+            assert v8.TypedArray.length(t) == 0
+
+            let t = v8.BigUint64Array.new(s, ab, 0, 0).get()?
+            assert t.is_big_uint64_array()
+            assert v8.BigUint64Array.try_from(t.to_value()) is .Some(_)
+            assert v8.TypedArray.length(t) == 0
+
+            let t = v8.BigInt64Array.new(s, ab, 0, 0).get()?
+            assert t.is_big_int64_array()
+            assert v8.BigInt64Array.try_from(t.to_value()) is .Some(_)
+            assert v8.TypedArray.length(t) == 0
+            // Too long, and not aligned.
+            assert v8.Float64Array.new(s, ab, 0, 2) is .None
+            assert v8.Int32Array.new(s, ab, 2, 1) is .None
+
+            // Array is too big (> max_length) - expecting this threw a RangeError
+            s.try_catch { s, tc =>
+                assert eval(s, "new Uint8Array(9007199254740992)") is .None
+                assert tc.has_caught()
+            }
+        }?
+    }
+}
+
+test "test_detach_key" {
+    provide { v8.Sys } {
+        with_context { s =>
+            // Object detach key
+            let detach_key = eval(s, "({})").get()?
+            assert detach_key.is_object()
+            let buffer = v8.ArrayBuffer.new(s, 1024)
+            v8.ArrayBuffer.set_detach_key(buffer, detach_key)
+            assert v8.ArrayBuffer.is_detachable(buffer)
+            s.try_catch { _s, _tc =>
+                assert v8.ArrayBuffer.detach(buffer) is .None
+            }
+            assert !v8.ArrayBuffer.was_detached(buffer)
+            assert v8.ArrayBuffer.detach_with_key(buffer, detach_key) == .Some(true)
+            assert v8.ArrayBuffer.was_detached(buffer)
+
+            // External detach key
+            let detach_key = v8.External.new(s, 42)
+            let buffer = v8.ArrayBuffer.new(s, 1024)
+            v8.ArrayBuffer.set_detach_key(buffer, detach_key)
+            assert v8.ArrayBuffer.is_detachable(buffer)
+            s.try_catch { _s, _tc =>
+                assert v8.ArrayBuffer.detach(buffer) is .None
+            }
+            assert !v8.ArrayBuffer.was_detached(buffer)
+            assert v8.ArrayBuffer.detach_with_key(buffer, detach_key) == .Some(true)
+            assert v8.ArrayBuffer.was_detached(buffer)
+
+            // Undefined detach key
+            let buffer = v8.ArrayBuffer.new(s, 1024)
+            v8.ArrayBuffer.set_detach_key(buffer, v8.undefined(s))
+            assert v8.ArrayBuffer.is_detachable(buffer)
+            assert v8.ArrayBuffer.detach_with_key(buffer, v8.undefined(s)) == .Some(true)
+            assert v8.ArrayBuffer.was_detached(buffer)
+        }?
+    }
+}

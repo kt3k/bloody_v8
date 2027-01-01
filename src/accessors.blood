@@ -1,0 +1,153 @@
+/// Properties that call into Blood when JavaScript reads or writes them.
+///
+/// There are two kinds. An accessor looks like a data property to JavaScript, and its callbacks are
+/// written with `v8.getter_scope` and `v8.setter_scope`. An accessor property has a `get` and a `set`
+/// function that JavaScript can see, and these come from `v8.FunctionTemplate`.
+namespace v8
+
+/// The callbacks and settings of an accessor.
+@derive(Copy)
+pub struct AccessorConfiguration {
+    /// Write its body with `v8.getter_scope`.
+    getter: std.ffi.CFn<fn(v8.Raw, v8.PropertyCallbackInfo) -> ()>
+    /// Write its body with `v8.setter_scope`. Without a setter, a write replaces the accessor with a
+    /// plain property.
+    setter: Option<std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.PropertyCallbackInfo) -> ()>> = .None
+    /// What `PropertyCallbackArguments.data` returns. By default, `undefined`.
+    data: Option<v8.Local<v8.Value>> = .None
+    property_attribute: v8.PropertyAttribute = .{}
+}
+
+/// An object that every context has, for `Template.set_intrinsic_data_property`.
+@derive(Copy, Eq, Show)
+pub enum Intrinsic {
+    ArrayProtoEntries
+    ArrayProtoForEach
+    ArrayProtoKeys
+    ArrayProtoValues
+    ArrayPrototype
+    AsyncIteratorPrototype
+    ErrorPrototype
+    IteratorPrototype
+    MapIteratorPrototype
+    ObjProtoValueOf
+    SetIteratorPrototype
+}
+
+/// Adds an accessor with only a getter to one object. `.None` means that this threw an exception.
+pub fn Local.set_accessor<T: v8.IsObject, K: v8.IsName>(
+    o: v8.Local<T>,
+    s: v8.Scope<v8.InContext>,
+    key: v8.Local<K>,
+    getter: std.ffi.CFn<fn(v8.Raw, v8.PropertyCallbackInfo) -> ()>,
+) -> Option<bool> needs { v8.Sys } {
+    o.set_accessor_with_configuration(s, key, .{ getter })
+}
+
+pub fn Local.set_accessor_with_setter<T: v8.IsObject, K: v8.IsName>(
+    o: v8.Local<T>,
+    s: v8.Scope<v8.InContext>,
+    key: v8.Local<K>,
+    getter: std.ffi.CFn<fn(v8.Raw, v8.PropertyCallbackInfo) -> ()>,
+    setter: std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.PropertyCallbackInfo) -> ()>,
+) -> Option<bool> needs { v8.Sys } {
+    o.set_accessor_with_configuration(s, key, .{ getter, setter: .Some(setter) })
+}
+
+pub fn Local.set_accessor_with_configuration<T: v8.IsObject, K: v8.IsName>(
+    o: v8.Local<T>,
+    s: v8.Scope<v8.InContext>,
+    key: v8.Local<K>,
+    configuration: v8.AccessorConfiguration,
+) -> Option<bool> needs { v8.Sys } {
+    let c = configuration
+    maybe_bool(v8.Sys.object_set_accessor(o.raw, here(s), key.raw, c.getter, c.setter, raw_option(c.data), c.property_attribute.code()))
+}
+
+/// Adds a property whose getter runs on the first read. Its result then becomes a plain property.
+pub fn Local.set_lazy_data_property<T: v8.IsObject, K: v8.IsName>(
+    o: v8.Local<T>,
+    s: v8.Scope<v8.InContext>,
+    key: v8.Local<K>,
+    getter: std.ffi.CFn<fn(v8.Raw, v8.PropertyCallbackInfo) -> ()>,
+) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.object_set_lazy_data_property(o.raw, here(s), key.raw, getter, .None, 0, 0, 0))
+}
+
+/// Adds an accessor with only a getter to new instances.
+pub fn ObjectTemplate.set_accessor<K: v8.IsName>(t: v8.Local<v8.ObjectTemplate>, key: v8.Local<K>, getter: std.ffi.CFn<fn(v8.Raw, v8.PropertyCallbackInfo) -> ()>) needs { v8.Sys } {
+    v8.Template.set_native_data_property(t, key, .{ getter })
+}
+
+pub fn ObjectTemplate.set_accessor_with_setter<K: v8.IsName>(
+    t: v8.Local<v8.ObjectTemplate>,
+    key: v8.Local<K>,
+    getter: std.ffi.CFn<fn(v8.Raw, v8.PropertyCallbackInfo) -> ()>,
+    setter: std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.PropertyCallbackInfo) -> ()>,
+) needs { v8.Sys } {
+    v8.Template.set_native_data_property(t, key, .{ getter, setter: .Some(setter) })
+}
+
+pub fn ObjectTemplate.set_accessor_with_configuration<K: v8.IsName>(t: v8.Local<v8.ObjectTemplate>, key: v8.Local<K>, configuration: v8.AccessorConfiguration) needs { v8.Sys } {
+    v8.Template.set_native_data_property(t, key, configuration)
+}
+
+/// Adds an accessor to what the template makes: to new instances, or to the function itself.
+pub fn Template.set_native_data_property<T: v8.IsTemplate, K: v8.IsName>(t: v8.Local<T>, key: v8.Local<K>, configuration: v8.AccessorConfiguration) needs { v8.Sys } {
+    let c = configuration
+    v8.Sys.template_set_native_data_property(t.raw, key.raw, c.getter, c.setter, raw_option(c.data), c.property_attribute.code())
+}
+
+/// Like `set_native_data_property`, but the getter runs at most once for each object. Its result
+/// then becomes a plain property.
+pub fn Template.set_lazy_data_property<T: v8.IsTemplate, K: v8.IsName>(
+    t: v8.Local<T>,
+    key: v8.Local<K>,
+    getter: std.ffi.CFn<fn(v8.Raw, v8.PropertyCallbackInfo) -> ()>,
+    data: Option<v8.Local<v8.Value>>,
+    attributes: v8.PropertyAttribute,
+) needs { v8.Sys } {
+    v8.Sys.template_set_lazy_data_property(t.raw, key.raw, getter, raw_option(data), attributes.code())
+}
+
+/// Adds a property whose value is an intrinsic object of the context in which it is made.
+pub fn Template.set_intrinsic_data_property<T: v8.IsTemplate, K: v8.IsName>(t: v8.Local<T>, key: v8.Local<K>, intrinsic: v8.Intrinsic, attributes: v8.PropertyAttribute) needs { v8.Sys } {
+    let code = match intrinsic {
+        .ArrayProtoEntries => 0
+        .ArrayProtoForEach => 1
+        .ArrayProtoKeys => 2
+        .ArrayProtoValues => 3
+        .ArrayPrototype => 4
+        .AsyncIteratorPrototype => 5
+        .ErrorPrototype => 6
+        .IteratorPrototype => 7
+        .MapIteratorPrototype => 8
+        .ObjProtoValueOf => 9
+        .SetIteratorPrototype => 10
+    }
+    v8.Sys.template_set_intrinsic_data_property(t.raw, key.raw, code, attributes.code())
+}
+
+/// Adds a property with a `get` and a `set` function to new instances. Traps if both are `.None`.
+pub fn ObjectTemplate.set_accessor_property<K: v8.IsName>(
+    t: v8.Local<v8.ObjectTemplate>,
+    key: v8.Local<K>,
+    getter: Option<v8.Local<v8.FunctionTemplate>>,
+    setter: Option<v8.Local<v8.FunctionTemplate>>,
+    attributes: v8.PropertyAttribute,
+) needs { v8.Sys } {
+    assert getter is .Some(_) || setter is .Some(_)
+    v8.Sys.object_template_set_accessor_property(t.raw, key.raw, raw_option(getter), raw_option(setter), attributes.code())
+}
+
+/// Adds a property with a `get` and a `set` function to the function. Traps if both are `.None`.
+pub fn FunctionTemplate.set_accessor_property<K: v8.IsName>(
+    t: v8.Local<v8.FunctionTemplate>,
+    key: v8.Local<K>,
+    getter: Option<v8.Local<v8.FunctionTemplate>>,
+    setter: Option<v8.Local<v8.FunctionTemplate>>,
+    attributes: v8.PropertyAttribute,
+) needs { v8.Sys } {
+    assert getter is .Some(_) || setter is .Some(_)
+    v8.Sys.function_template_set_accessor_property(t.raw, key.raw, raw_option(getter), raw_option(setter), attributes.code())
+}

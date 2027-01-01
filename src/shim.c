@@ -22,7 +22,6 @@ void v8__Platform__NotifyIsolateShutdown(Platform *, Isolate *);
 void v8__V8__InitializePlatform(Platform *);
 void v8__V8__Initialize(void);
 void *v8__ArrayBuffer__Allocator__NewDefaultAllocator(void);
-void v8__ArrayBuffer__Allocator__DELETE(void *);
 size_t v8__Isolate__CreateParams__SIZEOF(void);
 void v8__Isolate__CreateParams__CONSTRUCT(void *);
 void v8__ResourceConstraints__ConfigureDefaultsFromHeapSize(void *, size_t initial, size_t max);
@@ -44,6 +43,37 @@ Handle v8__ScriptCompiler__Compile(Handle context, void *source, int options, in
 Handle v8__ScriptCompiler__CompileModule(Isolate *, void *source, int options, int no_cache);
 void *v8__ArrayBuffer__Data(Handle);
 size_t v8__ArrayBuffer__ByteLength(Handle);
+
+/* A `std::shared_ptr`. Its reference count is atomic. */
+typedef struct {
+  void *pointers[2];
+} SharedPtr;
+typedef struct BackingStore BackingStore;
+
+SharedPtr std__shared_ptr__v8__ArrayBuffer__Allocator__CONVERT__std__unique_ptr(void *);
+void std__shared_ptr__v8__ArrayBuffer__Allocator__reset(SharedPtr *);
+SharedPtr std__shared_ptr__v8__BackingStore__CONVERT__std__unique_ptr(BackingStore *);
+SharedPtr std__shared_ptr__v8__BackingStore__COPY(const SharedPtr *);
+BackingStore *std__shared_ptr__v8__BackingStore__get(const SharedPtr *);
+void std__shared_ptr__v8__BackingStore__reset(SharedPtr *);
+long std__shared_ptr__v8__BackingStore__use_count(const SharedPtr *);
+typedef void (*BackingStoreDeleter)(void *data, size_t length, void *deleter_data);
+BackingStore *v8__ArrayBuffer__NewBackingStore__with_mode(Isolate *, size_t, int init, int on_failure);
+BackingStore *v8__SharedArrayBuffer__NewBackingStore__with_mode(Isolate *, size_t, int init,
+                                                                int on_failure);
+BackingStore *v8__ArrayBuffer__NewBackingStore__with_data(void *, size_t, BackingStoreDeleter, void *);
+BackingStore *v8__SharedArrayBuffer__NewBackingStore__with_data(void *, size_t, BackingStoreDeleter,
+                                                                void *);
+BackingStore *v8__ArrayBuffer__NewResizableBackingStore(size_t length, size_t max_length);
+SharedPtr v8__ArrayBuffer__GetBackingStore(Handle);
+SharedPtr v8__SharedArrayBuffer__GetBackingStore(Handle);
+Handle v8__ArrayBuffer__New__with_backing_store(Isolate *, const SharedPtr *);
+Handle v8__SharedArrayBuffer__New__with_backing_store(Isolate *, const SharedPtr *);
+void *v8__BackingStore__Data(const BackingStore *);
+size_t v8__BackingStore__ByteLength(const BackingStore *);
+size_t v8__BackingStore__MaxByteLength(const BackingStore *);
+bool v8__BackingStore__IsShared(const BackingStore *);
+bool v8__BackingStore__IsResizableByUserJavaScript(const BackingStore *);
 
 /* --- Process ------------------------------------------------------------------------------ */
 
@@ -87,11 +117,10 @@ size_t bv8_version(char *out, size_t capacity) {
  * isolate is gone is harmless. An isolate and its globals stay on one thread. */
 typedef struct {
   Isolate *isolate; /* NULL once disposed. */
-  void *allocator;
   size_t globals;
 } Annex;
 
-/* Prefix of `v8::Isolate::CreateParams`, as in rusty_v8's `isolate_create_params.rs`. */
+/* `v8::Isolate::CreateParams`, as in rusty_v8's `isolate_create_params.rs`. */
 typedef struct {
   void *code_event_handler;
   uint64_t constraints[7];
@@ -100,25 +129,32 @@ typedef struct {
   void *create_histogram;
   void *add_histogram_sample;
   void *array_buffer_allocator;
+  SharedPtr array_buffer_allocator_shared;
+  void *external_references;
+  bool allow_atomics_wait;
+  void *fatal_error_handler;
+  void *oom_error_handler;
+  void *cpp_heap;
 } CreateParams;
 
 static Annex *annex_of(Isolate *isolate) { return v8__Isolate__GetData(isolate, 0); }
 
 Isolate *bv8_isolate_new(size_t initial_heap, size_t max_heap) {
   bv8_initialize();
-  size_t size = v8__Isolate__CreateParams__SIZEOF();
-  CreateParams *params = size >= sizeof(CreateParams) ? malloc(size) : NULL;
   Annex *annex = calloc(1, sizeof(Annex));
-  if (!params || !annex) abort();
-  v8__Isolate__CreateParams__CONSTRUCT(params);
+  if (!annex || v8__Isolate__CreateParams__SIZEOF() != sizeof(CreateParams)) abort();
+  CreateParams params;
+  v8__Isolate__CreateParams__CONSTRUCT(&params);
   if (max_heap > 0) {
-    v8__ResourceConstraints__ConfigureDefaultsFromHeapSize(params->constraints, initial_heap,
+    v8__ResourceConstraints__ConfigureDefaultsFromHeapSize(params.constraints, initial_heap,
                                                           max_heap);
   }
-  annex->allocator = v8__ArrayBuffer__Allocator__NewDefaultAllocator();
-  params->array_buffer_allocator = annex->allocator;
-  Isolate *isolate = v8__Isolate__New(params);
-  free(params);
+  /* Shared, because a backing store can outlive the isolate and needs the allocator to free itself. */
+  params.array_buffer_allocator_shared =
+      std__shared_ptr__v8__ArrayBuffer__Allocator__CONVERT__std__unique_ptr(
+          v8__ArrayBuffer__Allocator__NewDefaultAllocator());
+  Isolate *isolate = v8__Isolate__New(&params);
+  std__shared_ptr__v8__ArrayBuffer__Allocator__reset(&params.array_buffer_allocator_shared);
   annex->isolate = isolate;
   v8__Isolate__SetData(isolate, 0, annex);
   return isolate;
@@ -132,7 +168,6 @@ void bv8_isolate_dispose(Isolate *isolate) {
   Annex *annex = annex_of(isolate);
   v8__Platform__NotifyIsolateShutdown(platform, isolate);
   v8__Isolate__Dispose(isolate);
-  v8__ArrayBuffer__Allocator__DELETE(annex->allocator);
   annex->isolate = NULL;
   if (annex->globals == 0) free(annex);
 }
@@ -246,5 +281,131 @@ size_t bv8_array_buffer_read(Handle buffer, size_t offset, uint8_t *out, size_t 
 size_t bv8_array_buffer_write(Handle buffer, size_t offset, const uint8_t *bytes, size_t length) {
   size_t n = clamp(v8__ArrayBuffer__ByteLength(buffer), offset, length);
   if (n) memcpy((uint8_t *)v8__ArrayBuffer__Data(buffer) + offset, bytes, n);
+  return n;
+}
+
+/* --- External ------------------------------------------------------------------------------ */
+
+Handle v8__External__New(Isolate *, void *value);
+void *v8__External__Value(Handle);
+
+Handle bv8_external_new(Isolate *isolate, uint64_t value) {
+  return v8__External__New(isolate, (void *)(uintptr_t)value);
+}
+
+uint64_t bv8_external_value(Handle external) { return (uintptr_t)v8__External__Value(external); }
+
+/* --- Backing stores ----------------------------------------------------------------------- */
+
+/* One reference to a backing store. */
+typedef SharedPtr StoreRef;
+
+static StoreRef *store_ref(SharedPtr shared) {
+  StoreRef *self = malloc(sizeof(StoreRef));
+  if (!self) abort();
+  *self = shared;
+  return self;
+}
+
+static StoreRef *store_ref_from_unique(BackingStore *store) {
+  return store ? store_ref(std__shared_ptr__v8__BackingStore__CONVERT__std__unique_ptr(store)) : NULL;
+}
+
+static BackingStore *store_of(const StoreRef *self) {
+  return std__shared_ptr__v8__BackingStore__get(self);
+}
+
+/* Returns NULL if there is not enough memory, or ends the process if `or_die`. */
+StoreRef *bv8_backing_store_new(Isolate *isolate, size_t length, bool shared, bool or_die) {
+  const int zero_initialized = 0;
+  return store_ref_from_unique(
+      shared ? v8__SharedArrayBuffer__NewBackingStore__with_mode(isolate, length, zero_initialized, or_die)
+             : v8__ArrayBuffer__NewBackingStore__with_mode(isolate, length, zero_initialized, or_die));
+}
+
+StoreRef *bv8_backing_store_new_resizable(size_t length, size_t max_length) {
+  bv8_initialize();
+  return store_ref_from_unique(v8__ArrayBuffer__NewResizableBackingStore(length, max_length));
+}
+
+static void free_bytes(void *data, size_t length, void *deleter_data) {
+  (void)length, (void)deleter_data;
+  free(data);
+}
+
+StoreRef *bv8_backing_store_from_bytes(const uint8_t *bytes, size_t length, bool shared) {
+  bv8_initialize();
+  void *data = malloc(length ? length : 1);
+  if (!data) abort();
+  if (length) memcpy(data, bytes, length);
+  return store_ref_from_unique(
+      shared ? v8__SharedArrayBuffer__NewBackingStore__with_data(data, length, free_bytes, NULL)
+             : v8__ArrayBuffer__NewBackingStore__with_data(data, length, free_bytes, NULL));
+}
+
+StoreRef *bv8_backing_store_of(Handle buffer, bool shared) {
+  return store_ref(shared ? v8__SharedArrayBuffer__GetBackingStore(buffer)
+                          : v8__ArrayBuffer__GetBackingStore(buffer));
+}
+
+Handle bv8_backing_store_to_buffer(Isolate *isolate, const StoreRef *store, bool shared) {
+  return shared ? v8__SharedArrayBuffer__New__with_backing_store(isolate, store)
+                : v8__ArrayBuffer__New__with_backing_store(isolate, store);
+}
+
+StoreRef *bv8_backing_store_clone(const StoreRef *store) {
+  return store_ref(std__shared_ptr__v8__BackingStore__COPY(store));
+}
+
+void bv8_backing_store_release(StoreRef *store) {
+  std__shared_ptr__v8__BackingStore__reset(store);
+  free(store);
+}
+
+size_t bv8_backing_store_use_count(const StoreRef *store) {
+  return (size_t)std__shared_ptr__v8__BackingStore__use_count(store);
+}
+
+size_t bv8_backing_store_byte_length(const StoreRef *store) {
+  return v8__BackingStore__ByteLength(store_of(store));
+}
+
+size_t bv8_backing_store_max_byte_length(const StoreRef *store) {
+  return v8__BackingStore__MaxByteLength(store_of(store));
+}
+
+bool bv8_backing_store_is_shared(const StoreRef *store) {
+  return v8__BackingStore__IsShared(store_of(store));
+}
+
+bool bv8_backing_store_is_resizable(const StoreRef *store) {
+  return v8__BackingStore__IsResizableByUserJavaScript(store_of(store));
+}
+
+/* JavaScript on other threads can access shared memory at the same time, so use atomic accesses. */
+size_t bv8_backing_store_read(const StoreRef *store, size_t offset, uint8_t *out, size_t length) {
+  const BackingStore *self = store_of(store);
+  size_t n = clamp(v8__BackingStore__ByteLength(self), offset, length);
+  if (!n) return 0;
+  const uint8_t *from = (const uint8_t *)v8__BackingStore__Data(self) + offset;
+  if (!v8__BackingStore__IsShared(self)) {
+    memcpy(out, from, n);
+  } else {
+    for (size_t i = 0; i < n; i++) out[i] = __atomic_load_n(from + i, __ATOMIC_RELAXED);
+  }
+  return n;
+}
+
+size_t bv8_backing_store_write(const StoreRef *store, size_t offset, const uint8_t *bytes,
+                               size_t length) {
+  const BackingStore *self = store_of(store);
+  size_t n = clamp(v8__BackingStore__ByteLength(self), offset, length);
+  if (!n) return 0;
+  uint8_t *to = (uint8_t *)v8__BackingStore__Data(self) + offset;
+  if (!v8__BackingStore__IsShared(self)) {
+    memcpy(to, bytes, n);
+  } else {
+    for (size_t i = 0; i < n; i++) __atomic_store_n(to + i, bytes[i], __ATOMIC_RELAXED);
+  }
   return n;
 }

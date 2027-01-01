@@ -1,0 +1,403 @@
+/// Array buffers, the memory behind them, and views of them.
+namespace v8
+
+/// The longest `ArrayBuffer` and `SharedArrayBuffer` that V8 accepts, in bytes.
+pub const MAX_BYTE_LENGTH: u64 = 9_007_199_254_740_991
+
+/// A reference to the memory of an `ArrayBuffer` or `SharedArrayBuffer`.
+///
+/// V8 counts the references, including those of the buffers, and frees the memory after the last
+/// one. So this can outlive the buffer and its isolate. It is linear: end it with
+/// `BackingStore.release`.
+///
+/// Unless `is_shared`, use it on the thread of the isolate that has a buffer with this memory.
+pub linear struct BackingStore { priv ptr: v8.BackingStorePtr }
+
+/// What to do if there is not enough memory for a backing store.
+@derive(Copy, Eq, Show)
+pub enum BackingStoreOnFailureMode {
+    /// Return `.None`.
+    ReturnNull
+    /// End the process.
+    OutOfMemory
+}
+
+/// Another reference to the same memory.
+pub fn BackingStore.share(b: v8.BackingStore) -> v8.BackingStore needs { v8.Sys } {
+    v8.BackingStore { ptr: v8.Sys.bv8_backing_store_clone(b.ptr) }
+}
+
+/// Gives up this reference.
+pub fn BackingStore.release(move b: v8.BackingStore) needs { v8.Sys } {
+    let v8.BackingStore { ptr } = move b
+    v8.Sys.bv8_backing_store_release(ptr)
+}
+
+/// The number of references, including those of V8. Other threads can change it at any time.
+pub fn BackingStore.use_count(b: v8.BackingStore) -> u64 needs { v8.Sys } {
+    v8.Sys.bv8_backing_store_use_count(b.ptr)
+}
+
+/// The current length. JavaScript can change it if `is_resizable_by_user_javascript`.
+pub fn BackingStore.byte_length(b: v8.BackingStore) -> u64 needs { v8.Sys } {
+    v8.Sys.bv8_backing_store_byte_length(b.ptr)
+}
+
+/// The length up to which JavaScript can resize it. The current length if it is not resizable.
+pub fn BackingStore.max_byte_length(b: v8.BackingStore) -> u64 needs { v8.Sys } {
+    v8.Sys.bv8_backing_store_max_byte_length(b.ptr)
+}
+
+/// Whether the memory is for `SharedArrayBuffer`, so that several threads can use it.
+pub fn BackingStore.is_shared(b: v8.BackingStore) -> bool needs { v8.Sys } {
+    v8.Sys.bv8_backing_store_is_shared(b.ptr)
+}
+
+pub fn BackingStore.is_resizable_by_user_javascript(b: v8.BackingStore) -> bool needs { v8.Sys } {
+    v8.Sys.bv8_backing_store_is_resizable(b.ptr)
+}
+
+/// Copies bytes out of the memory, starting at `offset`. Returns how many there were.
+pub fn BackingStore.read(b: v8.BackingStore, offset: u64, mut out: [u8]) -> u64 needs { v8.Sys } {
+    v8.Sys.bv8_backing_store_read(b.ptr, offset, mut out)
+}
+
+/// Copies `bytes` into the memory, starting at `offset`. Returns how many fit.
+pub fn BackingStore.write(b: v8.BackingStore, offset: u64, bytes: [u8]) -> u64 needs { v8.Sys } {
+    v8.Sys.bv8_backing_store_write(b.ptr, offset, bytes)
+}
+
+/// The byte at `index`, or `.None` past the end.
+pub fn BackingStore.get(b: v8.BackingStore, index: u64) -> Option<u8> needs { v8.Sys } {
+    let out: [u8; 1] = [0]
+    if b.read(index, mut out) == 1 { .Some(out[0]) } else { .None }
+}
+
+/// Sets the byte at `index`. Returns false past the end.
+pub fn BackingStore.set(b: v8.BackingStore, index: u64, value: u8) -> bool needs { v8.Sys } {
+    let bytes: [u8; 1] = [value]
+    b.write(index, bytes) == 1
+}
+
+/// A copy of all the bytes.
+pub fn BackingStore.to_vec(b: v8.BackingStore) -> Vec<u8> needs { v8.Sys } {
+    let out = Vec.zeroed_u8(b.byte_length())
+    let n = b.read(0, mut out)
+    out.truncate(n)
+    out
+}
+
+priv fn store_option(ptr: Option<v8.BackingStorePtr>) -> Option<v8.BackingStore> {
+    match ptr {
+        .Some(ptr) => .Some(v8.BackingStore { ptr })
+        .None => .None
+    }
+}
+
+priv fn allocate(isolate: v8.IsolatePtr, byte_length: u64, shared: bool, on_failure: v8.BackingStoreOnFailureMode) -> Option<v8.BackingStorePtr> needs { v8.Sys } {
+    let or_die = on_failure == .OutOfMemory
+    assert byte_length <= v8.MAX_BYTE_LENGTH || !or_die
+    if byte_length > v8.MAX_BYTE_LENGTH { return .None }
+    v8.Sys.bv8_backing_store_new(isolate, byte_length, shared, or_die)
+}
+
+/// Makes a buffer of zeros. V8 ends the process if there is not enough memory.
+pub fn ArrayBuffer.new(s: v8.Scope<v8.InContext>, byte_length: u64) -> v8.Local<v8.ArrayBuffer> needs { v8.Sys } {
+    wrap(s, v8.Sys.array_buffer_new_with_byte_length(s.isolate, byte_length))
+}
+
+/// Makes a buffer of zeros, or returns `.None` if there is not enough memory.
+pub fn ArrayBuffer.maybe_new(s: v8.Scope<v8.InContext>, byte_length: u64) -> Option<v8.Local<v8.ArrayBuffer>> needs { v8.Sys } {
+    if byte_length > v8.MAX_BYTE_LENGTH { return .None }
+    wrap_option(s, v8.Sys.array_buffer_maybe_new(s.isolate, byte_length, 0))
+}
+
+/// Makes a buffer with the memory of `store`. Traps if the memory is shared.
+pub fn ArrayBuffer.with_backing_store(s: v8.Scope<v8.InContext>, store: v8.BackingStore) -> v8.Local<v8.ArrayBuffer> needs { v8.Sys } {
+    assert !store.is_shared()
+    wrap(s, v8.Sys.bv8_backing_store_to_buffer(s.isolate, store.ptr, false))
+}
+
+/// The memory of the buffer. Empty if the buffer was detached.
+pub fn ArrayBuffer.get_backing_store(b: v8.Local<v8.ArrayBuffer>) -> v8.BackingStore needs { v8.Sys } {
+    v8.BackingStore { ptr: v8.Sys.bv8_backing_store_of(b.raw, false) }
+}
+
+/// Allocates zeros. Ends the process if there is not enough memory.
+pub fn ArrayBuffer.new_backing_store<C>(s: v8.Scope<C>, byte_length: u64) -> v8.BackingStore needs { v8.Sys } {
+    let .Some(ptr) = allocate(s.isolate, byte_length, false, .OutOfMemory) else { assert false }
+    v8.BackingStore { ptr }
+}
+
+/// Allocates zeros.
+pub fn ArrayBuffer.new_backing_store_with_mode<C>(s: v8.Scope<C>, byte_length: u64, on_failure: v8.BackingStoreOnFailureMode) -> Option<v8.BackingStore> needs { v8.Sys } {
+    store_option(allocate(s.isolate, byte_length, false, on_failure))
+}
+
+/// Allocates a copy of `bytes`.
+pub fn ArrayBuffer.new_backing_store_from_bytes(bytes: [u8]) -> v8.BackingStore needs { v8.Sys } {
+    v8.BackingStore { ptr: v8.Sys.bv8_backing_store_from_bytes(bytes, false) }
+}
+
+/// Allocates zeros that JavaScript can resize with `ArrayBuffer.prototype.resize`. Traps if
+/// `byte_length` is more than `max_byte_length`. Ends the process if there is not enough memory.
+pub fn ArrayBuffer.new_resizable_backing_store(byte_length: u64, max_byte_length: u64) -> v8.BackingStore needs { v8.Sys } {
+    assert byte_length <= max_byte_length && max_byte_length <= v8.MAX_BYTE_LENGTH
+    v8.BackingStore { ptr: v8.Sys.bv8_backing_store_new_resizable(byte_length, max_byte_length) }
+}
+
+pub fn ArrayBuffer.byte_length(b: v8.Local<v8.ArrayBuffer>) -> u64 needs { v8.Sys } {
+    v8.Sys.array_buffer_byte_length(b.raw)
+}
+
+pub fn ArrayBuffer.is_resizable_by_user_javascript(b: v8.Local<v8.ArrayBuffer>) -> bool needs { v8.Sys } {
+    v8.Sys.array_buffer_is_resizable_by_user_java_script(b.raw)
+}
+
+pub fn ArrayBuffer.is_immutable(b: v8.Local<v8.ArrayBuffer>) -> bool needs { v8.Sys } {
+    v8.Sys.array_buffer_is_immutable(b.raw)
+}
+
+/// Copies bytes out of the buffer, starting at `offset`. Returns how many there were.
+pub fn ArrayBuffer.read(b: v8.Local<v8.ArrayBuffer>, offset: u64, mut out: [u8]) -> u64 needs { v8.Sys } {
+    v8.Sys.bv8_array_buffer_read(b.raw, offset, mut out)
+}
+
+/// Copies `bytes` into the buffer, starting at `offset`. Returns how many fit.
+pub fn ArrayBuffer.write(b: v8.Local<v8.ArrayBuffer>, offset: u64, bytes: [u8]) -> u64 needs { v8.Sys } {
+    v8.Sys.bv8_array_buffer_write(b.raw, offset, bytes)
+}
+
+/// Takes the memory away from the buffer; its length becomes 0. Traps if it is not detachable.
+/// `.None` means that the buffer has a detach key, which throws an exception.
+pub fn ArrayBuffer.detach(b: v8.Local<v8.ArrayBuffer>) -> Option<bool> needs { v8.Sys } {
+    assert v8.ArrayBuffer.is_detachable(b)
+    maybe_bool(v8.Sys.array_buffer_detach(b.raw, .None))
+}
+
+/// Detaches a buffer that has a detach key. `.None` means that `key` is not that key, which throws
+/// an exception. Traps if the buffer is not detachable.
+pub fn ArrayBuffer.detach_with_key<K: v8.IsValue>(b: v8.Local<v8.ArrayBuffer>, key: v8.Local<K>) -> Option<bool> needs { v8.Sys } {
+    assert v8.ArrayBuffer.is_detachable(b)
+    maybe_bool(v8.Sys.array_buffer_detach(b.raw, .Some(key.raw)))
+}
+
+/// Requires `key` to detach the buffer.
+pub fn ArrayBuffer.set_detach_key<K: v8.IsValue>(b: v8.Local<v8.ArrayBuffer>, key: v8.Local<K>) needs { v8.Sys } {
+    v8.Sys.array_buffer_set_detach_key(b.raw, key.raw)
+}
+
+pub fn ArrayBuffer.is_detachable(b: v8.Local<v8.ArrayBuffer>) -> bool needs { v8.Sys } {
+    v8.Sys.array_buffer_is_detachable(b.raw)
+}
+
+pub fn ArrayBuffer.was_detached(b: v8.Local<v8.ArrayBuffer>) -> bool needs { v8.Sys } {
+    v8.Sys.array_buffer_was_detached(b.raw)
+}
+
+/// Makes a shared buffer of zeros. V8 ends the process if there is not enough memory.
+pub fn SharedArrayBuffer.new(s: v8.Scope<v8.InContext>, byte_length: u64) -> v8.Local<v8.SharedArrayBuffer> needs { v8.Sys } {
+    wrap(s, v8.Sys.shared_array_buffer_new_with_byte_length(s.isolate, byte_length))
+}
+
+/// Makes a buffer with the memory of `store`. Traps if the memory is not shared.
+pub fn SharedArrayBuffer.with_backing_store(s: v8.Scope<v8.InContext>, store: v8.BackingStore) -> v8.Local<v8.SharedArrayBuffer> needs { v8.Sys } {
+    assert store.is_shared()
+    wrap(s, v8.Sys.bv8_backing_store_to_buffer(s.isolate, store.ptr, true))
+}
+
+/// The memory of the buffer.
+pub fn SharedArrayBuffer.get_backing_store(b: v8.Local<v8.SharedArrayBuffer>) -> v8.BackingStore needs { v8.Sys } {
+    v8.BackingStore { ptr: v8.Sys.bv8_backing_store_of(b.raw, true) }
+}
+
+/// Allocates zeros to share. Ends the process if there is not enough memory.
+pub fn SharedArrayBuffer.new_backing_store<C>(s: v8.Scope<C>, byte_length: u64) -> v8.BackingStore needs { v8.Sys } {
+    let .Some(ptr) = allocate(s.isolate, byte_length, true, .OutOfMemory) else { assert false }
+    v8.BackingStore { ptr }
+}
+
+/// Allocates zeros to share.
+pub fn SharedArrayBuffer.new_backing_store_with_mode<C>(s: v8.Scope<C>, byte_length: u64, on_failure: v8.BackingStoreOnFailureMode) -> Option<v8.BackingStore> needs { v8.Sys } {
+    store_option(allocate(s.isolate, byte_length, true, on_failure))
+}
+
+/// Allocates a copy of `bytes` to share.
+pub fn SharedArrayBuffer.new_backing_store_from_bytes(bytes: [u8]) -> v8.BackingStore needs { v8.Sys } {
+    v8.BackingStore { ptr: v8.Sys.bv8_backing_store_from_bytes(bytes, true) }
+}
+
+pub fn SharedArrayBuffer.byte_length(b: v8.Local<v8.SharedArrayBuffer>) -> u64 needs { v8.Sys } {
+    v8.Sys.shared_array_buffer_byte_length(b.raw)
+}
+
+/// The buffer under the view, or `.None` if it is a `SharedArrayBuffer`.
+pub fn ArrayBufferView.buffer<V: v8.IsArrayBufferView, C>(v: v8.Local<V>, s: v8.Scope<C>) -> Option<v8.Local<v8.ArrayBuffer>> needs { v8.Sys } {
+    let .Some(raw) = v8.Sys.array_buffer_view_buffer(v.raw) else { return .None }
+    if v8.Sys.value_is_array_buffer(raw) { .Some(wrap(s, raw)) } else { .None }
+}
+
+/// The buffer under the view, or `.None` if it is an `ArrayBuffer`.
+pub fn ArrayBufferView.shared_buffer<V: v8.IsArrayBufferView, C>(v: v8.Local<V>, s: v8.Scope<C>) -> Option<v8.Local<v8.SharedArrayBuffer>> needs { v8.Sys } {
+    let .Some(raw) = v8.Sys.array_buffer_view_buffer(v.raw) else { return .None }
+    if v8.Sys.value_is_shared_array_buffer(raw) { .Some(wrap(s, raw)) } else { .None }
+}
+
+pub fn ArrayBufferView.byte_length<V: v8.IsArrayBufferView>(v: v8.Local<V>) -> u64 needs { v8.Sys } {
+    v8.Sys.array_buffer_view_byte_length(v.raw)
+}
+
+pub fn ArrayBufferView.byte_offset<V: v8.IsArrayBufferView>(v: v8.Local<V>) -> u64 needs { v8.Sys } {
+    v8.Sys.array_buffer_view_byte_offset(v.raw)
+}
+
+/// Copies the bytes of the view to `out`. Returns how many it copied.
+pub fn ArrayBufferView.copy_contents<V: v8.IsArrayBufferView>(v: v8.Local<V>, mut out: [u8]) -> u64 needs { v8.Sys } {
+    let length = out.len().to_i32()
+    v8.Sys.array_buffer_view_copy_contents(v.raw, mut out, length)
+}
+
+/// The number of elements.
+pub fn TypedArray.length<A: v8.IsTypedArray>(a: v8.Local<A>) -> u64 needs { v8.Sys } {
+    v8.Sys.typed_array_length(a.raw)
+}
+
+/// Whether a view of `length` elements at `byte_offset` is aligned and ends within the buffer.
+priv fn view_fits(buffer_length: u64, byte_offset: u64, length: u64, element: u64) -> bool {
+    byte_offset % element == 0 && byte_offset <= buffer_length && length <= (buffer_length - byte_offset) / element
+}
+
+/// Makes a view of `length` bytes, or returns `.None` if the buffer is too short.
+pub fn DataView.new(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.ArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.DataView>> needs { v8.Sys } {
+    if !view_fits(v8.ArrayBuffer.byte_length(buffer), byte_offset, length, 1) { return .None }
+    .Some(wrap(s, v8.Sys.data_view_new(buffer.raw, byte_offset, length)))
+}
+
+/// Makes a view of `length` bytes, or returns `.None` if the buffer is too short.
+pub fn DataView.new_with_shared_buffer(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.SharedArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.DataView>> needs { v8.Sys } {
+    if !view_fits(v8.SharedArrayBuffer.byte_length(buffer), byte_offset, length, 1) { return .None }
+    .Some(wrap(s, v8.Sys.data_view_new_with_shared_buffer(buffer.raw, byte_offset, length)))
+}
+
+// The typed arrays. `length` counts elements. The result is `.None` if the buffer is too short or if
+// `byte_offset` is not a multiple of the element size.
+
+pub fn Uint8Array.new(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.ArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Uint8Array>> needs { v8.Sys } {
+    if !view_fits(v8.ArrayBuffer.byte_length(buffer), byte_offset, length, 1) { return .None }
+    .Some(wrap(s, v8.Sys.uint8_array_new(buffer.raw, byte_offset, length)))
+}
+
+pub fn Uint8Array.new_with_shared_buffer(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.SharedArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Uint8Array>> needs { v8.Sys } {
+    if !view_fits(v8.SharedArrayBuffer.byte_length(buffer), byte_offset, length, 1) { return .None }
+    .Some(wrap(s, v8.Sys.uint8_array_new_with_shared_buffer(buffer.raw, byte_offset, length)))
+}
+
+pub fn Uint8ClampedArray.new(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.ArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Uint8ClampedArray>> needs { v8.Sys } {
+    if !view_fits(v8.ArrayBuffer.byte_length(buffer), byte_offset, length, 1) { return .None }
+    .Some(wrap(s, v8.Sys.uint8_clamped_array_new(buffer.raw, byte_offset, length)))
+}
+
+pub fn Uint8ClampedArray.new_with_shared_buffer(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.SharedArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Uint8ClampedArray>> needs { v8.Sys } {
+    if !view_fits(v8.SharedArrayBuffer.byte_length(buffer), byte_offset, length, 1) { return .None }
+    .Some(wrap(s, v8.Sys.uint8_clamped_array_new_with_shared_buffer(buffer.raw, byte_offset, length)))
+}
+
+pub fn Int8Array.new(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.ArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Int8Array>> needs { v8.Sys } {
+    if !view_fits(v8.ArrayBuffer.byte_length(buffer), byte_offset, length, 1) { return .None }
+    .Some(wrap(s, v8.Sys.int8_array_new(buffer.raw, byte_offset, length)))
+}
+
+pub fn Int8Array.new_with_shared_buffer(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.SharedArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Int8Array>> needs { v8.Sys } {
+    if !view_fits(v8.SharedArrayBuffer.byte_length(buffer), byte_offset, length, 1) { return .None }
+    .Some(wrap(s, v8.Sys.int8_array_new_with_shared_buffer(buffer.raw, byte_offset, length)))
+}
+
+pub fn Uint16Array.new(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.ArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Uint16Array>> needs { v8.Sys } {
+    if !view_fits(v8.ArrayBuffer.byte_length(buffer), byte_offset, length, 2) { return .None }
+    .Some(wrap(s, v8.Sys.uint16_array_new(buffer.raw, byte_offset, length)))
+}
+
+pub fn Uint16Array.new_with_shared_buffer(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.SharedArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Uint16Array>> needs { v8.Sys } {
+    if !view_fits(v8.SharedArrayBuffer.byte_length(buffer), byte_offset, length, 2) { return .None }
+    .Some(wrap(s, v8.Sys.uint16_array_new_with_shared_buffer(buffer.raw, byte_offset, length)))
+}
+
+pub fn Int16Array.new(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.ArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Int16Array>> needs { v8.Sys } {
+    if !view_fits(v8.ArrayBuffer.byte_length(buffer), byte_offset, length, 2) { return .None }
+    .Some(wrap(s, v8.Sys.int16_array_new(buffer.raw, byte_offset, length)))
+}
+
+pub fn Int16Array.new_with_shared_buffer(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.SharedArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Int16Array>> needs { v8.Sys } {
+    if !view_fits(v8.SharedArrayBuffer.byte_length(buffer), byte_offset, length, 2) { return .None }
+    .Some(wrap(s, v8.Sys.int16_array_new_with_shared_buffer(buffer.raw, byte_offset, length)))
+}
+
+pub fn Uint32Array.new(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.ArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Uint32Array>> needs { v8.Sys } {
+    if !view_fits(v8.ArrayBuffer.byte_length(buffer), byte_offset, length, 4) { return .None }
+    .Some(wrap(s, v8.Sys.uint32_array_new(buffer.raw, byte_offset, length)))
+}
+
+pub fn Uint32Array.new_with_shared_buffer(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.SharedArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Uint32Array>> needs { v8.Sys } {
+    if !view_fits(v8.SharedArrayBuffer.byte_length(buffer), byte_offset, length, 4) { return .None }
+    .Some(wrap(s, v8.Sys.uint32_array_new_with_shared_buffer(buffer.raw, byte_offset, length)))
+}
+
+pub fn Int32Array.new(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.ArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Int32Array>> needs { v8.Sys } {
+    if !view_fits(v8.ArrayBuffer.byte_length(buffer), byte_offset, length, 4) { return .None }
+    .Some(wrap(s, v8.Sys.int32_array_new(buffer.raw, byte_offset, length)))
+}
+
+pub fn Int32Array.new_with_shared_buffer(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.SharedArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Int32Array>> needs { v8.Sys } {
+    if !view_fits(v8.SharedArrayBuffer.byte_length(buffer), byte_offset, length, 4) { return .None }
+    .Some(wrap(s, v8.Sys.int32_array_new_with_shared_buffer(buffer.raw, byte_offset, length)))
+}
+
+pub fn Float16Array.new(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.ArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Float16Array>> needs { v8.Sys } {
+    if !view_fits(v8.ArrayBuffer.byte_length(buffer), byte_offset, length, 2) { return .None }
+    .Some(wrap(s, v8.Sys.float16_array_new(buffer.raw, byte_offset, length)))
+}
+
+pub fn Float16Array.new_with_shared_buffer(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.SharedArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Float16Array>> needs { v8.Sys } {
+    if !view_fits(v8.SharedArrayBuffer.byte_length(buffer), byte_offset, length, 2) { return .None }
+    .Some(wrap(s, v8.Sys.float16_array_new_with_shared_buffer(buffer.raw, byte_offset, length)))
+}
+
+pub fn Float32Array.new(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.ArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Float32Array>> needs { v8.Sys } {
+    if !view_fits(v8.ArrayBuffer.byte_length(buffer), byte_offset, length, 4) { return .None }
+    .Some(wrap(s, v8.Sys.float32_array_new(buffer.raw, byte_offset, length)))
+}
+
+pub fn Float32Array.new_with_shared_buffer(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.SharedArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Float32Array>> needs { v8.Sys } {
+    if !view_fits(v8.SharedArrayBuffer.byte_length(buffer), byte_offset, length, 4) { return .None }
+    .Some(wrap(s, v8.Sys.float32_array_new_with_shared_buffer(buffer.raw, byte_offset, length)))
+}
+
+pub fn Float64Array.new(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.ArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Float64Array>> needs { v8.Sys } {
+    if !view_fits(v8.ArrayBuffer.byte_length(buffer), byte_offset, length, 8) { return .None }
+    .Some(wrap(s, v8.Sys.float64_array_new(buffer.raw, byte_offset, length)))
+}
+
+pub fn Float64Array.new_with_shared_buffer(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.SharedArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.Float64Array>> needs { v8.Sys } {
+    if !view_fits(v8.SharedArrayBuffer.byte_length(buffer), byte_offset, length, 8) { return .None }
+    .Some(wrap(s, v8.Sys.float64_array_new_with_shared_buffer(buffer.raw, byte_offset, length)))
+}
+
+pub fn BigUint64Array.new(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.ArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.BigUint64Array>> needs { v8.Sys } {
+    if !view_fits(v8.ArrayBuffer.byte_length(buffer), byte_offset, length, 8) { return .None }
+    .Some(wrap(s, v8.Sys.big_uint64_array_new(buffer.raw, byte_offset, length)))
+}
+
+pub fn BigUint64Array.new_with_shared_buffer(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.SharedArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.BigUint64Array>> needs { v8.Sys } {
+    if !view_fits(v8.SharedArrayBuffer.byte_length(buffer), byte_offset, length, 8) { return .None }
+    .Some(wrap(s, v8.Sys.big_uint64_array_new_with_shared_buffer(buffer.raw, byte_offset, length)))
+}
+
+pub fn BigInt64Array.new(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.ArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.BigInt64Array>> needs { v8.Sys } {
+    if !view_fits(v8.ArrayBuffer.byte_length(buffer), byte_offset, length, 8) { return .None }
+    .Some(wrap(s, v8.Sys.big_int64_array_new(buffer.raw, byte_offset, length)))
+}
+
+pub fn BigInt64Array.new_with_shared_buffer(s: v8.Scope<v8.InContext>, buffer: v8.Local<v8.SharedArrayBuffer>, byte_offset: u64, length: u64) -> Option<v8.Local<v8.BigInt64Array>> needs { v8.Sys } {
+    if !view_fits(v8.SharedArrayBuffer.byte_length(buffer), byte_offset, length, 8) { return .None }
+    .Some(wrap(s, v8.Sys.big_int64_array_new_with_shared_buffer(buffer.raw, byte_offset, length)))
+}
