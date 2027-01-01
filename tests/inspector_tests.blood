@@ -1,0 +1,629 @@
+// Ported from rusty_v8's tests/test_api.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+extern service InspectorCallbacks {
+    @c_symbol("bv8_test_inspector_pause")
+    fn pause() -> std.ffi.CFn<fn(u64, i32) -> ()>
+
+    @c_symbol("bv8_test_inspector_quit")
+    fn quit() -> std.ffi.CFn<fn(u64) -> ()>
+
+    @c_symbol("bv8_test_inspector_waiting")
+    fn waiting() -> std.ffi.CFn<fn(u64, i32) -> ()>
+
+    @c_symbol("bv8_test_inspector_unique_id")
+    fn unique_id() -> std.ffi.CFn<fn(u64) -> i64>
+
+    @c_symbol("bv8_test_inspector_console")
+    fn console() -> std.ffi.CFn<fn(u64, i32, i32, [u8], [u8], u32, u32) -> ()>
+
+    @c_symbol("bv8_test_inspector_subtype")
+    fn subtype() -> std.ffi.CFn<fn(u64, v8.Raw, v8.Raw) -> Option<v8.Raw>>
+
+    @c_symbol("bv8_test_inspector_description")
+    fn description() -> std.ffi.CFn<fn(u64, v8.Raw, v8.Raw) -> Option<v8.Raw>>
+
+    @c_symbol("bv8_test_inspector_default_context")
+    fn default_context() -> std.ffi.CFn<fn(u64, i32) -> Option<v8.Raw>>
+
+    @c_symbol("bv8_test_inspector_url")
+    fn url() -> std.ffi.CFn<fn(u64, [u8]) -> Option<v8.Raw>>
+
+    @c_symbol("bv8_test_inspector_response")
+    fn response() -> std.ffi.CFn<fn(u64, i32, [u8]) -> ()>
+
+    @c_symbol("bv8_test_inspector_notification")
+    fn notification() -> std.ffi.CFn<fn(u64, [u8]) -> ()>
+
+    @c_symbol("bv8_test_inspector_flush")
+    fn flush() -> std.ffi.CFn<fn(u64) -> ()>
+
+    @c_symbol("bv8_test_inspector_get")
+    fn get() -> std.ffi.CFn<fn(u64, v8.Raw) -> Option<v8.Raw>>
+
+    @c_symbol("bv8_test_inspector_drop")
+    fn drop() -> std.ffi.CFn<fn(u64) -> ()>
+
+    @c_symbol("bv8_test_inspector_loop")
+    fn loop_() -> std.ffi.CFn<fn(u64, i32) -> ()>
+}
+
+/// What the callbacks saw. It is in a `std.hot` box.
+pub struct InspectorLog {
+    pauses: u64 = 0
+    quits: u64 = 0
+    waits: u64 = 0
+    unique_ids: i64 = 0
+    flushes: u64 = 0
+    responses: Vec<str> = []
+    notifications: Vec<str> = []
+    messages: Vec<str> = []
+}
+
+priv fn log_new() -> u64 { std.hot.box_new(InspectorLog {}) }
+
+priv fn log_add(log: u64, change: (mut InspectorLog) -> ()) {
+    assert std.hot.try_with_box_mut<InspectorLog, bool>(log, |mut x: InspectorLog| -> bool {
+        change(mut x)
+        true
+    }) == .Some(true)
+}
+
+priv fn log_get(log: u64) -> InspectorLog {
+    let copy = std.hot.try_with_box<InspectorLog, InspectorLog>(log, |x: InspectorLog| -> InspectorLog {
+        InspectorLog {
+            pauses: x.pauses, quits: x.quits, waits: x.waits, unique_ids: x.unique_ids, flushes: x.flushes,
+            responses: x.responses.clone(), notifications: x.notifications.clone(), messages: x.messages.clone(),
+        }
+    })
+    let .Some(copy) = copy else { assert false }
+    copy
+}
+
+@c_fn("bv8_test_inspector_pause")
+pub fn inspector_test_pause(data: u64, group: i32) {
+    assert group == 1
+    log_add(data) { x => x.pauses = x.pauses + 1 }
+}
+
+@c_fn("bv8_test_inspector_quit")
+pub fn inspector_test_quit(data: u64) { log_add(data) { x => x.quits = x.quits + 1 } }
+
+@c_fn("bv8_test_inspector_waiting")
+pub fn inspector_test_waiting(data: u64, group: i32) {
+    assert group == 1
+    log_add(data) { x => x.waits = x.waits + 1 }
+}
+
+@c_fn("bv8_test_inspector_unique_id")
+pub fn inspector_test_unique_id(data: u64) -> i64 {
+    log_add(data) { x => x.unique_ids = x.unique_ids + 1 }
+    log_get(data).unique_ids
+}
+
+@c_fn("bv8_test_inspector_console")
+pub fn inspector_test_console(data: u64, _group: i32, _level: i32, message: [u8], _url: [u8], _line: u32, _column: u32) {
+    log_add(data) { x => x.messages.push(std.text.from_utf8_lossy(message)) }
+}
+
+@c_fn("bv8_test_inspector_response")
+pub fn inspector_test_response(data: u64, _id: i32, message: [u8]) {
+    log_add(data) { x => x.responses.push(std.text.from_utf8_lossy(message)) }
+}
+
+@c_fn("bv8_test_inspector_notification")
+pub fn inspector_test_notification(data: u64, message: [u8]) {
+    log_add(data) { x => x.notifications.push(std.text.from_utf8_lossy(message)) }
+}
+
+@c_fn("bv8_test_inspector_flush")
+pub fn inspector_test_flush(data: u64) { log_add(data) { x => x.flushes = x.flushes + 1 } }
+
+/// A client and a channel that write to the log.
+priv fn log_client(log: u64) -> v8.V8InspectorClient needs { InspectorCallbacks } {
+    v8.V8InspectorClient {
+        run_message_loop_on_pause: .Some(InspectorCallbacks.pause())
+        quit_message_loop_on_pause: .Some(InspectorCallbacks.quit())
+        run_if_waiting_for_debugger: .Some(InspectorCallbacks.waiting())
+        generate_unique_id: .Some(InspectorCallbacks.unique_id())
+        data: log
+    }
+}
+
+priv fn log_channel(log: u64) -> v8.V8InspectorChannel needs { InspectorCallbacks } {
+    v8.V8InspectorChannel {
+        send_response: InspectorCallbacks.response()
+        send_notification: InspectorCallbacks.notification()
+        flush_protocol_notifications: .Some(InspectorCallbacks.flush())
+        data: log
+    }
+}
+
+/// Runs `body` with a context of group 1 and a session for it.
+priv fn with_session(
+    client: v8.V8InspectorClient,
+    log: u64,
+    trust: v8.V8InspectorClientTrustLevel,
+    body: (mut v8.Scope<v8.InContext>, v8.V8Inspector, v8.V8InspectorSession) -> (),
+) needs { v8.Sys, InspectorCallbacks } {
+    with_context { s =>
+        let inspector = v8.V8Inspector.create(s, client)
+        let context = s.get_current_context()
+        inspector.context_created(s, context, 1, "", "{\"isDefault\": true}")
+        let session = inspector.connect(s, 1, log_channel(log), "{ }", trust)
+        s.nested { s => body(mut s, inspector, session) }
+        inspector.context_destroyed(s, s.get_current_context())
+        v8.V8InspectorSession.release(move session)
+        v8.V8Inspector.release(move inspector)
+    }
+}
+
+/// The text between `"key":"` and the next quote.
+priv fn json_field(json: str, key: str) -> str {
+    let parts = json.split("\"${key}\":\"")
+    assert parts.len() > 1
+    let rest = parts[1].split("\"")
+    rest[0].clone()
+}
+
+priv fn cbor_text(cbor: Option<Vec<u8>>) -> str needs { v8.Sys } {
+    let .Some(cbor) = cbor else { assert false }
+    let .Some(json) = v8.cbor_to_json(cbor) else { assert false }
+    std.text.from_utf8_lossy(json)
+}
+
+test "inspector_can_dispatch_method" {
+    provide { v8.Sys, InspectorCallbacks } {
+        for method in ["Runtime.enable", "Debugger.enable", "Profiler.enable", "HeapProfiler.enable", "Console.enable", "Schema.getDomains"] {
+            assert v8.V8InspectorSession.can_dispatch_method(method)
+        }
+        assert !v8.V8InspectorSession.can_dispatch_method("Foo.enable")
+        assert !v8.V8InspectorSession.can_dispatch_method("Bar.enable")
+    }
+}
+
+test "inspector_dispatch_protocol_message" {
+    provide { v8.Sys, InspectorCallbacks } {
+        let log = log_new()
+        with_session(log_client(log), log, .Untrusted) { s, _inspector, session =>
+            session.dispatch_protocol_message(s, "{\"id\":1,\"method\":\"Network.enable\",\"params\":{\"maxPostDataSize\":65536}}")
+        }
+        let seen = log_get(log)
+        assert seen.responses.len() == 1
+        assert seen.notifications.len() == 0
+        assert seen.flushes == 0
+    }
+}
+
+test "inspector_release_object_group" {
+    provide { v8.Sys, InspectorCallbacks } {
+        let log = log_new()
+        with_session(log_client(log), log, .Untrusted) { s, _inspector, session =>
+            session.dispatch_protocol_message(s, "{\"id\":1,\"method\":\"Runtime.evaluate\",\"params\":{\"expression\":\"({ answer: 42 })\",\"objectGroup\":\"rusty-v8-test\",\"contextId\":1}}")
+            let id = json_field(log_get(log).responses[0], "objectId")
+            session.release_object_group(s, "rusty-v8-test")
+            session.dispatch_protocol_message(s, "{\"id\":2,\"method\":\"Runtime.getProperties\",\"params\":{\"objectId\":\"${id}\"}}")
+        }
+        let seen = log_get(log)
+        assert seen.responses.len() == 2
+        assert seen.responses[1].contains("\"code\":-32000")
+        assert seen.responses[1].contains("Could not find object with given id")
+    }
+}
+
+test "inspector_wrap_object" {
+    provide { v8.Sys, InspectorCallbacks } {
+        let log = log_new()
+        with_context { s =>
+            let inspector = v8.V8Inspector.create(s, log_client(log))
+            let session = inspector.connect(s, 1, log_channel(log), "{ }", .Untrusted)
+            let context = s.get_current_context()
+            let .Some(value) = eval(s, "({ answer: 42 })") else { assert false }
+            assert session.wrap_object(s, context, value, "rusty-v8-test", false) is .None
+            inspector.context_created(s, context, 1, "", "")
+            let json = cbor_text(session.wrap_object(s, context, value, "rusty-v8-test", false))
+            assert json.contains("\"type\":\"object\"")
+            assert !json.contains("\"preview\":")
+            let id = json_field(json, "objectId")
+            session.dispatch_protocol_message(s, "{\"id\":1,\"method\":\"Runtime.getProperties\",\"params\":{\"objectId\":\"${id}\",\"ownProperties\":true}}")
+            let preview = cbor_text(session.wrap_object(s, context, value, "rusty-v8-test", true))
+            assert preview.contains("\"preview\":{")
+            assert preview.contains("\"name\":\"answer\"")
+            let seen = log_get(log)
+            assert seen.responses.len() == 1
+            assert seen.responses[0].contains("\"name\":\"answer\"")
+            assert seen.responses[0].contains("\"value\":42")
+            inspector.context_destroyed(s, context)
+            v8.V8InspectorSession.release(move session)
+            v8.V8Inspector.release(move inspector)
+        }
+    }
+}
+
+test "inspector_unwrap_object" {
+    provide { v8.Sys, InspectorCallbacks } {
+        let log = log_new()
+        with_session(log_client(log), log, .Untrusted) { s, _inspector, session =>
+            let context = s.get_current_context()
+            let .Some(value) = eval(s, "({ answer: 42 })") else { assert false }
+            let json = cbor_text(session.wrap_object(s, context, value, "rusty-v8-test", false))
+            let .Ok(found) = session.unwrap_object(s, json_field(json, "objectId")) else { assert false }
+            assert found.value.strict_equals(value)
+            assert v8.Context.global(found.context, s).strict_equals(v8.Context.global(context, s))
+            assert found.object_group == "rusty-v8-test"
+            let .Err(error) = session.unwrap_object(s, "invalid") else { assert false }
+            assert error == "Invalid remote object id"
+        }
+    }
+}
+
+/// Leaves `text` if the property `key` of the value is true.
+priv fn text_if(context: v8.Raw, value: v8.Raw, key: str, text: str) -> Option<v8.Raw> needs { v8.Sys } {
+    v8.value_subtype_scope(context, value) { s, value, out =>
+        match v8.Object.try_from(value) {
+            .Some(object) => match object.get(s, v8.String.new(s, key)) {
+                .Some(flag) => { if flag.is_true() { out.set(v8.String.new(s, text)) } }
+                .None => {}
+            }
+            .None => {}
+        }
+    }
+}
+
+@c_fn("bv8_test_inspector_subtype")
+pub fn inspector_test_subtype(_data: u64, context: v8.Raw, value: v8.Raw) -> Option<v8.Raw> needs { v8.Sys } {
+    text_if(context, value, "__rusty_v8_value_subtype", "node")
+}
+
+@c_fn("bv8_test_inspector_description")
+pub fn inspector_test_description(_data: u64, context: v8.Raw, value: v8.Raw) -> Option<v8.Raw> needs { v8.Sys } {
+    text_if(context, value, "__rusty_v8_value_description", "marked object")
+}
+
+priv fn evaluate_message(id: str, expression: str) -> str {
+    "{\"id\":${id},\"method\":\"Runtime.evaluate\",\"params\":{\"expression\":\"${expression}\",\"contextId\":1,\"includeCommandLineAPI\":true}}"
+}
+
+test "inspector_value_subtype" {
+    provide { v8.Sys, InspectorCallbacks } {
+        let log = log_new()
+        let client = v8.V8InspectorClient { value_subtype: .Some(InspectorCallbacks.subtype()), description_for_value_subtype: .Some(InspectorCallbacks.description()) }
+        with_session(client, log, .Untrusted) { s, _inspector, session =>
+            assert eval(s, "globalThis.marked = { __rusty_v8_value_subtype: true, __rusty_v8_value_description: true }; globalThis.defaultDescription = { __rusty_v8_value_subtype: true }; globalThis.throws = { get __rusty_v8_value_subtype() { throw 1 } }; 0") is .Some(_)
+            session.dispatch_protocol_message(s, evaluate_message("1", "marked"))
+            session.dispatch_protocol_message(s, evaluate_message("2", "defaultDescription"))
+            session.dispatch_protocol_message(s, evaluate_message("3", "({ })"))
+            session.dispatch_protocol_message(s, evaluate_message("4", "throws")) // Ours.
+        }
+        let seen = log_get(log)
+        assert seen.responses.len() == 4
+        assert seen.responses[0].contains("\"subtype\":\"node\"")
+        assert seen.responses[0].contains("\"description\":\"marked object\"")
+        for i in 1..4 {
+            assert seen.responses[i].contains("\"description\":\"Object\"")
+            assert !seen.responses[i].contains("\"subtype\"")
+        }
+    }
+}
+
+/// The data of an inspected object.
+pub struct InspectedValue { value: u32, drops: u64 }
+
+@c_fn("bv8_test_inspector_get")
+pub fn inspector_test_get(data: u64, context: v8.Raw) -> Option<v8.Raw> needs { v8.Sys } {
+    let number = std.hot.try_with_box<InspectedValue, u32>(data, |x: InspectedValue| -> u32 { x.value }) ?? 0
+    v8.inspectable_scope(context) { s, out =>
+        let object = v8.Object.new(s)
+        assert object.set(s, v8.String.new(s, "answer"), v8.Integer.new_from_unsigned(s, number)) == .Some(true)
+        out.set(object.to_value())
+    }
+}
+
+@c_fn("bv8_test_inspector_drop")
+pub fn inspector_test_drop(data: u64) {
+    counter_add(std.hot.try_with_box<InspectedValue, u64>(data, |x: InspectedValue| -> u64 { x.drops }) ?? 0)
+}
+
+priv fn inspected(value: u32, drops: u64) -> v8.Inspectable needs { InspectorCallbacks } {
+    v8.Inspectable { get: InspectorCallbacks.get(), drop: .Some(InspectorCallbacks.drop()), data: std.hot.box_new(InspectedValue { value, drops }) }
+}
+
+test "inspector_inspected_object_round_trip" {
+    provide { v8.Sys, InspectorCallbacks } {
+        let log = log_new()
+        let drops = counter_new()
+        with_session(log_client(log), log, .FullyTrusted) { s, _inspector, session =>
+            session.add_inspected_object(s, inspected(42, drops))
+            session.dispatch_protocol_message(s, evaluate_message("1", "$0.answer"))
+            assert counter_get(drops) == 0
+        }
+        assert log_get(log).responses[0].contains("\"value\":42")
+        assert counter_get(drops) == 1
+    }
+}
+
+test "inspector_inspected_object_drops_rust_impl_when_evicted" {
+    provide { v8.Sys, InspectorCallbacks } {
+        let log = log_new()
+        with_session(log_client(log), log, .Untrusted) { s, _inspector, session =>
+            // V8 keeps five objects, for $0 to $4.
+            let drops = [counter_new() for _ in 0..6]
+            for d in drops { session.add_inspected_object(s, inspected(0, d)) }
+            assert counter_get(drops[0]) == 1
+            for d in drops[1..] { assert counter_get(d) == 0 }
+        }
+    }
+}
+
+test "inspector_exception_thrown" {
+    provide { v8.Sys, InspectorCallbacks } {
+        let log = log_new()
+        with_session(log_client(log), log, .Untrusted) { s, inspector, session =>
+            session.dispatch_protocol_message(s, "{\"id\":1,\"method\":\"Runtime.enable\"}")
+            assert log_get(log).responses.len() == 1
+            assert log_get(log).notifications.len() == 1
+            let exception = v8.error(s, v8.String.new(s, "This is a test error"))
+            let id = inspector.exception_thrown(s, s.get_current_context(), .{
+                message: "test exception"
+                exception
+                detailed_message: "detailed message"
+                url: "file://exception.js"
+                line_number: 1
+                column_number: 1
+                stack_trace: v8.exception_get_stack_trace(s, exception)
+                script_id: 1
+            })
+            assert id > 0
+            let seen = log_get(log)
+            assert seen.notifications.len() == 2
+            let n = seen.notifications[1]
+            assert n.contains("\"method\":\"Runtime.exceptionThrown\"")
+            assert n.contains("\"text\":\"test exception\",\"lineNumber\":0,\"columnNumber\":0,\"scriptId\":\"1\",\"url\":\"file://exception.js\"")
+            assert n.contains("\"description\":\"Error: This is a test error\"")
+            assert n.contains("\"executionContextId\":1")
+        }
+    }
+}
+
+test "inspector_schedule_pause_on_next_statement" {
+    provide { v8.Sys, InspectorCallbacks } {
+        let log = log_new()
+        with_session(log_client(log), log, .FullyTrusted) { s, _inspector, session =>
+            session.dispatch_protocol_message(s, "{\"id\":1,\"method\":\"Debugger.enable\"}")
+            session.schedule_pause_on_next_statement(s, "", "")
+            let before = log_get(log)
+            assert before.responses.len() == 1
+            assert before.notifications.len() == 0
+            assert before.flushes == 0
+            assert before.pauses == 0
+            assert is_true(s, "1 + 2 === 3")
+            let after = log_get(log)
+            assert after.responses.len() == 1
+            assert after.notifications.len() == 3
+            assert after.flushes == 1
+            assert after.pauses == 1
+            assert after.quits == 0
+            assert after.waits == 0
+            assert after.unique_ids != 0
+        }
+    }
+}
+
+test "inspector_cancel_pause_on_next_statement" {
+    provide { v8.Sys, InspectorCallbacks } {
+        let log = log_new()
+        with_session(log_client(log), log, .FullyTrusted) { s, _inspector, session =>
+            session.dispatch_protocol_message(s, "{\"id\":1,\"method\":\"Debugger.enable\"}")
+            session.schedule_pause_on_next_statement(s, "", "")
+            session.cancel_pause_on_next_statement(s)
+            assert is_true(s, "1 + 2 === 3")
+            assert log_get(log).pauses == 0
+            assert log_get(log).quits == 0
+        }
+    }
+}
+
+test "inspector_async_task_smoke" {
+    provide { v8.Sys, InspectorCallbacks } {
+        with_isolate { s =>
+            let inspector = v8.V8Inspector.create(s, .{})
+            inspector.idle_started(s)
+            inspector.async_task_scheduled(s, "my task", 2, false)
+            inspector.async_task_started(s, 2)
+            inspector.async_task_finished(s, 2)
+            inspector.async_task_canceled(s, 2)
+            inspector.all_async_tasks_canceled(s)
+            inspector.idle_finished(s)
+            v8.V8Inspector.release(move inspector)
+        }
+    }
+}
+
+test "inspector_console_api_message" {
+    provide { v8.Sys, InspectorCallbacks } {
+        let log = log_new()
+        with_session(.{ console_api_message: .Some(InspectorCallbacks.console()), data: log }, log, .Untrusted) { s, _inspector, _session =>
+            assert eval(s, "console.log('one'); console.error('two'); console.trace('three'); console.log('caf\\u00e9 \\u{1f995} \\ud83e!'); 0") is .Some(_)
+        }
+        assert log_get(log).messages == ["one", "two", "three", "café 🦕 �!"]
+    }
+}
+
+// Ours.
+
+test "inspector_unicode_message" {
+    provide { v8.Sys, InspectorCallbacks } {
+        let log = log_new()
+        with_session(log_client(log), log, .Untrusted) { s, _inspector, session =>
+            session.dispatch_protocol_message(s, evaluate_message("1", "'é世🦕'.length"))
+        }
+        assert log_get(log).responses[0].contains("\"value\":4")
+    }
+}
+
+@c_fn("bv8_test_inspector_url")
+pub fn inspector_test_url(_data: u64, name: [u8]) -> Option<v8.Raw> needs { v8.Sys } {
+    let url = "file:///${std.text.from_utf8_lossy(name)}"
+    v8.resource_name_to_url_scope { s, out => out.set(v8.String.new(s, url)) }
+}
+
+test "inspector_resource_name_to_url" {
+    provide { v8.Sys, InspectorCallbacks } {
+        let log = log_new()
+        with_session(.{ resource_name_to_url: .Some(InspectorCallbacks.url()) }, log, .Untrusted) { s, _inspector, session =>
+            session.dispatch_protocol_message(s, "{\"id\":1,\"method\":\"Debugger.enable\"}")
+            let origin = v8.ScriptOrigin { resource_name: v8.String.new(s, "é.js").to_value() }
+            assert v8.Script.compile_with_origin(s, v8.String.new(s, "1"), origin) is .Some(_)
+        }
+        let seen = log_get(log).notifications
+        assert seen.len() > 0
+        assert seen[0].contains("\"url\":\"file:///\\u00e9.js\"") || seen[0].contains("\"url\":\"file:///é.js\"")
+    }
+}
+
+/// Holds the default context.
+pub linear struct ContextSlot { context: v8.Global<v8.Context> }
+
+@c_fn("bv8_test_inspector_default_context")
+pub fn inspector_test_default_context(data: u64, _group: i32) -> Option<v8.Raw> needs { v8.Sys } {
+    v8.default_context_scope { s, out =>
+        assert std.hot.try_with_box<ContextSlot, bool>(data, |x: ContextSlot| -> bool {
+            out.set(v8.Local.new(s, x.context))
+            true
+        }) == .Some(true)
+    }
+}
+
+test "inspector_default_context" {
+    provide { v8.Sys, InspectorCallbacks } {
+        let log = log_new()
+        with_context { s =>
+            let slot = match std.hot.try_box_new(ContextSlot { context: v8.Global.new(s, s.get_current_context()) }) {
+                .Ok(raw) => raw
+                .Err(x) => {
+                    let ContextSlot { context } = move x
+                    v8.Global.reset(move context)
+                    assert false
+                }
+            }
+            let inspector = v8.V8Inspector.create(s, .{ ensure_default_context_in_group: .Some(InspectorCallbacks.default_context()), data: slot })
+            inspector.context_created(s, s.get_current_context(), 1, "", "")
+            let session = inspector.connect(s, 1, log_channel(log), "{ }", .Untrusted)
+            session.dispatch_protocol_message(s, "{\"id\":1,\"method\":\"Runtime.evaluate\",\"params\":{\"expression\":\"6 * 7\"}}")
+            assert log_get(log).responses[0].contains("\"value\":42")
+            v8.V8InspectorSession.release(move session)
+            v8.V8Inspector.release(move inspector)
+            let .Some(x) = std.hot.try_box_into_inner<ContextSlot>(slot) else { assert false }
+            let ContextSlot { context } = move x
+            v8.Global.reset(move context)
+        }
+    }
+}
+
+/// The session for the pause loop. It is empty at first, because the inspector exists before it.
+pub linear struct SessionSlot { session: Option<v8.V8InspectorSession> }
+
+priv fn drop_session(move x: SessionSlot) needs { v8.Sys } {
+    let SessionSlot { session } = move x
+    match session {
+        .Some(session) => v8.V8InspectorSession.release(move session)
+        .None => {}
+    }
+}
+
+@c_fn("bv8_test_inspector_loop")
+pub fn inspector_test_loop(data: u64, _group: i32) needs { v8.Sys } {
+    v8.inspector_scope { s =>
+        assert std.hot.try_with_box<SessionSlot, bool>(data, |x: SessionSlot| -> bool {
+            match x.session {
+                .Some(session) => {
+                    session.dispatch_protocol_message(s, evaluate_message("7", "paused = true"))
+                    session.dispatch_protocol_message(s, "{\"id\":8,\"method\":\"Debugger.resume\"}")
+                    true
+                }
+                .None => false
+            }
+        }) == .Some(true)
+    }
+}
+
+test "inspector_message_loop" {
+    provide { v8.Sys, InspectorCallbacks } {
+        let log = log_new()
+        with_context { s =>
+            let slot = match std.hot.try_box_new(SessionSlot { session: .None }) {
+            .Ok(raw) => raw
+            .Err(x) => {
+                drop_session(move x)
+                assert false
+            }
+        }
+            let inspector = v8.V8Inspector.create(s, .{ run_message_loop_on_pause: .Some(InspectorCallbacks.loop_()), data: slot })
+            inspector.context_created(s, s.get_current_context(), 1, "", "")
+            let session = inspector.connect(s, 1, log_channel(log), "{ }", .FullyTrusted)
+                let .Some(empty) = std.hot.try_box_take<SessionSlot>(slot) else { assert false }
+        drop_session(move empty)
+        match std.hot.try_box_put(slot, SessionSlot { session: .Some(session.share()) }) {
+            .None => {}
+            .Some(x) => {
+                drop_session(move x)
+                assert false
+            }
+        }
+        session.dispatch_protocol_message(s, "{\"id\":1,\"method\":\"Debugger.enable\"}")
+            assert is_true(s, "globalThis.paused = false; debugger; paused")
+            assert log_get(log).responses.len() == 3
+            v8.V8InspectorSession.release(move session)
+            v8.V8Inspector.release(move inspector)
+        }
+    }
+}
+
+test "inspector_release_after_dispose" {
+    provide { v8.Sys, InspectorCallbacks } {
+        let log = log_new()
+        let drops = counter_new()
+        let isolate = v8.Isolate.new(.{})
+        let inspector = isolate.scope { s => v8.V8Inspector.create(s, log_client(log)) }
+        let session = isolate.scope { s =>
+            let session = inspector.connect(s, 1, log_channel(log), "{ }", .Untrusted)
+            session.add_inspected_object(s, inspected(0, drops))
+            session
+        }
+        let other = session.share()
+        v8.V8InspectorSession.release(move session)
+        assert counter_get(drops) == 0
+        v8.Isolate.dispose(move isolate)
+        assert counter_get(drops) == 1
+        v8.V8Inspector.release(move inspector)
+        v8.V8InspectorSession.release(move other)
+    }
+}
+
+test "inspector_release_out_of_order" {
+    provide { v8.Sys, InspectorCallbacks } {
+        let log = log_new()
+        let isolate = v8.Isolate.new(.{})
+        isolate.scope { s =>
+            let inspector = v8.V8Inspector.create(s, log_client(log))
+            let session = inspector.connect(s, 1, log_channel(log), "{ }", .Untrusted)
+            v8.V8Inspector.release(move inspector)
+            session.dispatch_protocol_message(s, "{\"id\":1,\"method\":\"Runtime.enable\"}")
+            v8.V8InspectorSession.release(move session)
+        }
+        v8.Isolate.dispose(move isolate)
+        assert log_get(log).responses.len() == 1
+    }
+}
+
+test "inspector_json_and_cbor" {
+    provide { v8.Sys, InspectorCallbacks } {
+        let json = "{\"id\":1,\"text\":\"a\"}"
+        let .Some(cbor) = v8.json_to_cbor(std.bytes.of_str(json)) else { assert false }
+        assert cbor_text(.Some(cbor)) == json
+        assert v8.json_to_cbor(std.bytes.of_str("{")) is .None
+        assert v8.cbor_to_json([1, 2, 3]) is .None
+        assert v8.cbor_to_json([]) is .None
+    }
+}

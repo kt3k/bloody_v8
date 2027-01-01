@@ -126,7 +126,7 @@ TYPED_ARRAYS = [
     "Int32Array", "Float16Array", "Float32Array", "Float64Array", "BigUint64Array", "BigInt64Array",
 ]
 FREE = ["Null", "Undefined"]
-C_FILES = ["shim.c", "serializer.c", "fast_api.c", "cppgc.c", "heap.c"]
+C_FILES = ["shim.c", "serializer.c", "fast_api.c", "cppgc.c", "heap.c", "inspector.c"]
 
 # Pointer parameters that may be NULL, besides those named `*_or_null`.
 NULLABLE = {
@@ -155,7 +155,7 @@ NULL_RESULTS = {
     "bv8_property_descriptor_set",
     "StackTrace__CurrentStackTrace", "bv8_backing_store_new",
     "bv8_gc_upgrade", "bv8_gc_get_reference", "bv8_gc_get_member", "bv8_gc_get_weak_member",
-    "bv8_gc_unwrap",
+    "bv8_gc_unwrap", "bv8_session_wrap_object", "bv8_convert_protocol_message",
 }
 SCALARS = {
     "bool": "bool", "int": "i32", "int32_t": "i32", "uint32_t": "u32", "int64_t": "i64",
@@ -182,7 +182,7 @@ HANDLES = {
     "WasmStream": "WasmStreamPtr", "CompiledWasmModule": "CompiledWasmModulePtr",
     "WasmModuleCompilation": "WasmModuleCompilationPtr", "SharedTable": "SharedTablePtr",
     "Serializer": "SerializerPtr", "Deserializer": "DeserializerPtr",
-    "Remote": "RemotePtr", "Persistent": "PersistentPtr", "WeakPersistent": "WeakPersistentPtr",
+    "Inspector": "InspectorPtr", "Session": "SessionPtr", "Remote": "RemotePtr", "Persistent": "PersistentPtr", "WeakPersistent": "WeakPersistentPtr",
     "FastOneByteString": "FastOneByteString", "FastApiCallbackOptions": "FastApiCallbackOptions",
     "ValueSerializer": "ValueSerializerPtr", "ValueDeserializer": "ValueDeserializerPtr",
 }
@@ -208,6 +208,15 @@ CALLBACKS = {
     "NearHeapLimitCallback": "std.ffi.CFn<fn(u64, u64, u64) -> u64>",
     "GCCallback": "std.ffi.CFn<fn(v8.IsolatePtr, i32, i32, u64) -> ()>",
     "InterruptCallback": "std.ffi.CFn<fn(v8.IsolatePtr, u64) -> ()>",
+    "GroupCallback": "std.ffi.CFn<fn(u64, i32) -> ()>",
+    "UniqueIdCallback": "std.ffi.CFn<fn(u64) -> i64>",
+    "ConsoleCallback": "std.ffi.CFn<fn(u64, i32, i32, [u8], [u8], u32, u32) -> ()>",
+    "ValueTextCallback": "std.ffi.CFn<fn(u64, v8.Raw, v8.Raw) -> Option<v8.Raw>>",
+    "DefaultContextCallback": "std.ffi.CFn<fn(u64, i32) -> Option<v8.Raw>>",
+    "ResourceUrlCallback": "std.ffi.CFn<fn(u64, [u8]) -> Option<v8.Raw>>",
+    "ResponseCallback": "std.ffi.CFn<fn(u64, i32, [u8]) -> ()>",
+    "NotificationCallback": "std.ffi.CFn<fn(u64, [u8]) -> ()>",
+    "InspectableCallback": "std.ffi.CFn<fn(u64, v8.Raw) -> Option<v8.Raw>>",
     "FinalizerCallback": "std.ffi.CFn<fn(v8.IsolatePtr, u64) -> ()>",
     "GuaranteedFinalizerCallback": "std.ffi.CFn<fn(u64) -> ()>",
     "DataCloneErrorCallback": "std.ffi.CFn<fn(v8.Raw) -> ()>",
@@ -324,7 +333,7 @@ def declaration(source, symbol, function):
     joined = []
     for p in params:
         if joined and joined[-1].startswith("@ptr ") and re.fullmatch(
-                r"(length|capacity|elements_len|export_names_len): u64", p):
+                r"((\w+_)?length|capacity|elements_len|export_names_len): u64", p):
             joined[-1] = joined[-1][len("@ptr "):]
         else:
             joined.append(p)

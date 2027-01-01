@@ -444,3 +444,26 @@ priv fn escaping_callback<T>(context: v8.Raw, anchor: v8.Anchor, body: (mut v8.S
     }
     out.taken()
 }
+
+/// Like `escaping_callback`, where `.None` is a valid result. What JavaScript throws meanwhile is lost,
+/// because the caller in V8 does not expect an exception.
+priv fn optional_callback<T>(context: v8.Raw, anchor: v8.Anchor, body: (mut v8.Scope<v8.InContext>, mut v8.Escape<T>) -> ()) -> Option<v8.Raw> needs { v8.Sys } {
+    let isolate = v8.Sys.bv8_isolate_current()
+    let out = v8.Escape<T> { slot: v8.Sys.bv8_escape_slot(isolate), filled: false }
+    defer Escape.end(move out)
+    callback_body(isolate, context, anchor) { s =>
+        s.try_catch { s, _tc => body(mut s, mut out) }
+    }
+    out.taken()
+}
+
+/// Like `optional_callback`, for a callback that V8 can call in no context at all.
+priv fn optional_callback_without_context<T>(anchor: v8.Anchor, body: (mut v8.Scope<v8.NoContext>, mut v8.Escape<T>) -> ()) -> Option<v8.Raw> needs { v8.Sys } {
+    let isolate = v8.Sys.bv8_isolate_current()
+    let out = v8.Escape<T> { slot: v8.Sys.bv8_escape_slot(isolate), filled: false }
+    defer Escape.end(move out)
+    callback_body_without_context(isolate, anchor) { s =>
+        s.try_catch { s, _tc => body(mut s, mut out) }
+    }
+    out.taken()
+}

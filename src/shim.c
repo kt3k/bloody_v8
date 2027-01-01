@@ -239,6 +239,7 @@ Isolate *bv8_isolate_new(const uint64_t *limits, bool allow_atomics_wait, bool s
   if (!annex || v8__Isolate__CreateParams__SIZEOF() != sizeof(CreateParams)) abort();
   node_init(&annex->weaks);
   node_init(&annex->streams);
+  node_init(&annex->inspectors);
   CreateParams params;
   v8__Isolate__CreateParams__CONSTRUCT(&params);
   set_limits(params.constraints, limits);
@@ -282,7 +283,7 @@ Isolate *bv8_isolate_current(void) { return v8__Isolate__GetCurrent(); }
 
 bool bv8_isolate_is_snapshot_creator(Isolate *isolate) { return annex_of(isolate)->creator; }
 
-/* How many globals, weak handles and Wasm streams of this isolate exist. */
+/* How many globals, weak handles, Wasm streams and inspectors of this isolate exist. */
 size_t bv8_isolate_handle_count(Isolate *isolate) { return annex_of(isolate)->handles; }
 
 static void streams_reset(Annex *);
@@ -294,6 +295,7 @@ static Bytes *isolate_end(Isolate *isolate, bool make_blob, bool keep_function_c
   Bytes *bytes = NULL;
   remote_close(annex->remote);
   annex->remote = NULL;
+  inspectors_close(annex);
   streams_reset(annex);
   if (annex->creator) {
     v8__Isolate__Enter(isolate); /* The destructor exits it. */

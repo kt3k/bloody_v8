@@ -20,6 +20,7 @@ typedef const void *Handle;
 #define annex_release bloody_v8_annex_release
 #define bytes_new bloody_v8_bytes_new
 #define current_platform bloody_v8_current_platform
+#define inspectors_close bloody_v8_inspectors_close
 #define node_init bloody_v8_node_init
 #define node_link bloody_v8_node_link
 #define node_unlink bloody_v8_node_unlink
@@ -68,8 +69,8 @@ void remote_close(Remote *);
  * isolate is gone is harmless. An isolate and its handles stay on one thread. */
 typedef struct {
   Isolate *isolate; /* NULL once disposed. */
-  size_t handles;   /* Globals, weak handles and Wasm streams. */
-  Node weaks, streams;
+  size_t handles;   /* Globals, weak handles, Wasm streams and inspectors. */
+  Node weaks, streams, inspectors;
   PromiseRejectCallback on_promise_reject;
   SnapshotCreator *creator; /* NULL unless this isolate makes a snapshot. */
   StartupData blob;         /* Owns `data`. */
@@ -79,6 +80,8 @@ typedef struct {
 
 Annex *annex_of(Isolate *);
 void annex_release(Annex *);
+/* Ends the inspectors and their sessions. Their handles stay, and are then useless. */
+void inspectors_close(Annex *);
 
 /* The platform of this process. */
 Platform *current_platform(void);

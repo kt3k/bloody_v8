@@ -1,0 +1,321 @@
+/// The V8 inspector, for debuggers, profilers and consoles such as Chrome DevTools.
+///
+/// A `V8Inspector` watches the contexts of an isolate. Each client that connects gets a
+/// `V8InspectorSession`, which takes its messages in the Chrome DevTools Protocol. The program moves the
+/// messages, often over a WebSocket.
+///
+/// Callbacks get their text as UTF-8 bytes, which they can use only until they return. `data` is for the
+/// program: it can be a `std.hot` box.
+namespace v8
+
+/// What the inspector asks the program for. All callbacks are optional. Open a scope in a callback
+/// with `v8.inspector_scope`, unless it names another one.
+@derive(Copy)
+pub struct V8InspectorClient {
+    /// JavaScript is paused. Dispatch the messages of the clients until the inspector calls
+    /// `quit_message_loop_on_pause`, and then return. It gets `data` and the context group.
+    run_message_loop_on_pause: Option<std.ffi.CFn<fn(u64, i32) -> ()>> = .None
+    quit_message_loop_on_pause: Option<std.ffi.CFn<fn(u64) -> ()>> = .None
+    /// A client sent `Runtime.runIfWaitingForDebugger`.
+    run_if_waiting_for_debugger: Option<std.ffi.CFn<fn(u64, i32) -> ()>> = .None
+    /// A number for a context or debugger. With 0, V8 makes one itself.
+    generate_unique_id: Option<std.ffi.CFn<fn(u64) -> i64>> = .None
+    /// JavaScript used `console`. It gets `data`, the context group, the level as in
+    /// `Message.error_level`, the message, the URL, the line and the column.
+    console_api_message: Option<std.ffi.CFn<fn(u64, i32, i32, [u8], [u8], u32, u32) -> ()>> = .None
+    /// The `subtype` of a value in the protocol: `v8.value_subtype_scope`.
+    value_subtype: Option<std.ffi.CFn<fn(u64, v8.Raw, v8.Raw) -> Option<v8.Raw>>> = .None
+    /// The `description` of a value with such a subtype. Without one, V8 ignores the subtype. Use
+    /// `v8.value_subtype_scope`.
+    description_for_value_subtype: Option<std.ffi.CFn<fn(u64, v8.Raw, v8.Raw) -> Option<v8.Raw>>> = .None
+    /// The context for a message that names none: `v8.default_context_scope`.
+    ensure_default_context_in_group: Option<std.ffi.CFn<fn(u64, i32) -> Option<v8.Raw>>> = .None
+    /// The URL of a script from its resource name: `v8.resource_name_to_url_scope`.
+    resource_name_to_url: Option<std.ffi.CFn<fn(u64, [u8]) -> Option<v8.Raw>>> = .None
+    data: u64 = 0
+}
+
+/// Where a session sends its messages, which are JSON. The callbacks must not use V8 or end the session.
+@derive(Copy)
+pub struct V8InspectorChannel {
+    /// The answer to a message. It gets `data`, the `id` of that message, and the answer.
+    send_response: std.ffi.CFn<fn(u64, i32, [u8]) -> ()>
+    send_notification: std.ffi.CFn<fn(u64, [u8]) -> ()>
+    /// The program should now send what it holds back.
+    flush_protocol_notifications: Option<std.ffi.CFn<fn(u64) -> ()>> = .None
+    data: u64 = 0
+}
+
+/// Whether the client may use features that can break the sandbox.
+@derive(Copy, Eq, Show)
+pub enum V8InspectorClientTrustLevel {
+    Untrusted
+    FullyTrusted
+}
+
+/// An inspector of one isolate.
+///
+/// It is linear: end it with `V8Inspector.release`, before or after you dispose its isolate. All
+/// functions that take a scope trap if it is of another isolate, or if the isolate is gone. Releasing an
+/// inspector in one of its own callbacks also traps.
+pub linear struct V8Inspector { priv ptr: v8.InspectorPtr }
+
+/// The connection of one client. It is linear like `V8Inspector`; end it with
+/// `V8InspectorSession.release`.
+pub linear struct V8InspectorSession { priv ptr: v8.SessionPtr }
+
+@derive(Copy)
+@repr(transparent)
+pub struct InspectorPtr { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+pub struct SessionPtr { priv raw: u64 }
+
+// --- V8Inspector ---
+
+pub fn V8Inspector.create<C>(s: v8.Scope<C>, client: v8.V8InspectorClient) -> v8.V8Inspector needs { v8.Sys } {
+    let c = client
+    v8.V8Inspector {
+        ptr: v8.Sys.bv8_inspector_new(
+            s.isolate, c.run_message_loop_on_pause, c.quit_message_loop_on_pause, c.run_if_waiting_for_debugger,
+            c.generate_unique_id, c.console_api_message, c.value_subtype, c.description_for_value_subtype,
+            c.ensure_default_context_in_group, c.resource_name_to_url, c.data,
+        )
+    }
+}
+
+/// Another handle to the same inspector, such as one for a callback.
+pub fn V8Inspector.share(i: v8.V8Inspector) -> v8.V8Inspector needs { v8.Sys } {
+    v8.V8Inspector { ptr: v8.Sys.bv8_inspector_share(i.ptr) }
+}
+
+/// Ends the handle. The inspector ends with its last handle and session.
+pub fn V8Inspector.release(move i: v8.V8Inspector) needs { v8.Sys } {
+    let v8.V8Inspector { ptr } = move i
+    v8.Sys.bv8_inspector_release(ptr)
+}
+
+priv fn V8Inspector.in_scope<C>(i: v8.V8Inspector, s: v8.Scope<C>) -> v8.InspectorPtr needs { v8.Sys } {
+    assert v8.Sys.bv8_inspector_belongs_to(i.ptr, s.isolate)
+    i.ptr
+}
+
+/// Connects a client to the contexts of a group. `state` is what an earlier session had, or "{ }" for
+/// none.
+pub fn V8Inspector.connect<C>(
+    i: v8.V8Inspector,
+    s: v8.Scope<C>,
+    context_group_id: i32,
+    channel: v8.V8InspectorChannel,
+    state: str,
+    trust_level: v8.V8InspectorClientTrustLevel,
+) -> v8.V8InspectorSession needs { v8.Sys } {
+    let ptr = v8.Sys.bv8_inspector_connect(
+        i.in_scope(s), context_group_id, std.bytes.of_str(state), trust_level == .FullyTrusted,
+        channel.send_response, channel.send_notification, channel.flush_protocol_notifications, channel.data,
+    )
+    v8.V8InspectorSession { ptr }
+}
+
+/// Starts to watch a context. The group is a positive number that the program chooses. Clients see the
+/// name. `aux_data` is a JSON object, such as the one with `isDefault`, or empty.
+pub fn V8Inspector.context_created<C>(i: v8.V8Inspector, s: v8.Scope<C>, context: v8.Local<v8.Context>, context_group_id: i32, human_readable_name: str, aux_data: str) needs { v8.Sys } {
+    assert context_group_id > 0
+    v8.Sys.bv8_inspector_context_created(i.in_scope(s), context.raw, context_group_id, std.bytes.of_str(human_readable_name), std.bytes.of_str(aux_data))
+}
+
+/// Stops watching the context. Call this when the program is done with it.
+pub fn V8Inspector.context_destroyed<C>(i: v8.V8Inspector, s: v8.Scope<C>, context: v8.Local<v8.Context>) needs { v8.Sys } {
+    v8.Sys.bv8_inspector_context_destroyed(i.in_scope(s), context.raw)
+}
+
+/// The program waits for events.
+pub fn V8Inspector.idle_started<C>(i: v8.V8Inspector, s: v8.Scope<C>) needs { v8.Sys } {
+    v8.Sys.bv8_inspector_idle(i.in_scope(s), true)
+}
+
+pub fn V8Inspector.idle_finished<C>(i: v8.V8Inspector, s: v8.Scope<C>) needs { v8.Sys } {
+    v8.Sys.bv8_inspector_idle(i.in_scope(s), false)
+}
+
+/// A callback will run later, such as one for `setTimeout`. This lets stack traces go on across the
+/// wait. `task` is any even number that stands for the callback; V8 keeps odd ones for itself.
+pub fn V8Inspector.async_task_scheduled<C>(i: v8.V8Inspector, s: v8.Scope<C>, task_name: str, task: u64, recurring: bool) needs { v8.Sys } {
+    v8.Sys.bv8_inspector_async_task_scheduled(i.in_scope(s), std.bytes.of_str(task_name), task_id(task), recurring)
+}
+
+pub fn V8Inspector.async_task_canceled<C>(i: v8.V8Inspector, s: v8.Scope<C>, task: u64) needs { v8.Sys } {
+    v8.Sys.bv8_inspector_async_task_canceled(i.in_scope(s), task_id(task))
+}
+
+pub fn V8Inspector.async_task_started<C>(i: v8.V8Inspector, s: v8.Scope<C>, task: u64) needs { v8.Sys } {
+    v8.Sys.bv8_inspector_async_task_started(i.in_scope(s), task_id(task))
+}
+
+pub fn V8Inspector.async_task_finished<C>(i: v8.V8Inspector, s: v8.Scope<C>, task: u64) needs { v8.Sys } {
+    v8.Sys.bv8_inspector_async_task_finished(i.in_scope(s), task_id(task))
+}
+
+pub fn V8Inspector.all_async_tasks_canceled<C>(i: v8.V8Inspector, s: v8.Scope<C>) needs { v8.Sys } {
+    v8.Sys.bv8_inspector_all_async_tasks_canceled(i.in_scope(s))
+}
+
+priv fn task_id(task: u64) -> u64 {
+    assert task % 2 == 0
+    task
+}
+
+/// An uncaught exception. Lines and columns start at 1; 0 means that there is none.
+pub struct ThrownException {
+    message: str
+    exception: v8.Local<v8.Value>
+    detailed_message: str = ""
+    url: str = ""
+    line_number: u32 = 0
+    column_number: u32 = 0
+    /// Such as `v8.exception_get_stack_trace` returns.
+    stack_trace: Option<v8.Local<v8.StackTrace>> = .None
+    script_id: i32 = 0
+}
+
+/// Reports an uncaught exception to the clients. Returns its ID.
+pub fn V8Inspector.exception_thrown<C>(i: v8.V8Inspector, s: v8.Scope<C>, context: v8.Local<v8.Context>, thrown: v8.ThrownException) -> u32 needs { v8.Sys } {
+    v8.Sys.bv8_inspector_exception_thrown(
+        i.in_scope(s), context.raw, std.bytes.of_str(thrown.message), thrown.exception.raw, std.bytes.of_str(thrown.detailed_message),
+        std.bytes.of_str(thrown.url), thrown.line_number, thrown.column_number, raw_option(thrown.stack_trace), thrown.script_id,
+    )
+}
+
+// --- V8InspectorSession ---
+
+/// Whether V8 knows the domain of a method such as `Runtime.enable`. The program must handle others.
+pub fn V8InspectorSession.can_dispatch_method(method: str) -> bool needs { v8.Sys } {
+    v8.Sys.bv8_session_can_dispatch_method(std.bytes.of_str(method))
+}
+
+/// Another handle to the same session, such as one for `run_message_loop_on_pause`.
+pub fn V8InspectorSession.share(x: v8.V8InspectorSession) -> v8.V8InspectorSession needs { v8.Sys } {
+    v8.V8InspectorSession { ptr: v8.Sys.bv8_session_share(x.ptr) }
+}
+
+/// Ends the handle. The client is disconnected with the last one.
+pub fn V8InspectorSession.release(move x: v8.V8InspectorSession) needs { v8.Sys } {
+    let v8.V8InspectorSession { ptr } = move x
+    v8.Sys.bv8_session_release(ptr)
+}
+
+priv fn V8InspectorSession.in_scope<C>(x: v8.V8InspectorSession, s: v8.Scope<C>) -> v8.SessionPtr needs { v8.Sys } {
+    assert v8.Sys.bv8_session_belongs_to(x.ptr, s.isolate)
+    x.ptr
+}
+
+/// Handles a message from the client, which is JSON. This can run JavaScript.
+pub fn V8InspectorSession.dispatch_protocol_message<C>(x: v8.V8InspectorSession, s: v8.Scope<C>, message: str) needs { v8.Sys } {
+    v8.Sys.bv8_session_dispatch(x.in_scope(s), std.bytes.of_str(message))
+}
+
+/// Forgets the remote objects of a group, which the client or `wrap_object` named.
+pub fn V8InspectorSession.release_object_group<C>(x: v8.V8InspectorSession, s: v8.Scope<C>, object_group: str) needs { v8.Sys } {
+    v8.Sys.bv8_session_release_object_group(x.in_scope(s), std.bytes.of_str(object_group))
+}
+
+/// A `Runtime.RemoteObject` for a value, as CBOR: see `v8.cbor_to_json`. `.None` means that
+/// `V8Inspector.context_created` was not called for the context. This can run JavaScript.
+pub fn V8InspectorSession.wrap_object<T: v8.IsValue>(x: v8.V8InspectorSession, s: v8.Scope<v8.InContext>, context: v8.Local<v8.Context>, value: v8.Local<T>, object_group: str, generate_preview: bool) -> Option<Vec<u8>> needs { v8.Sys } {
+    let .Some(bytes) = v8.Sys.bv8_session_wrap_object(x.in_scope(s), context.raw, value.raw, std.bytes.of_str(object_group), generate_preview) else { return .None }
+    .Some(take_bytes(bytes))
+}
+
+/// What `V8InspectorSession.unwrap_object` finds.
+pub struct UnwrappedObject {
+    value: v8.Local<v8.Value>
+    context: v8.Local<v8.Context>
+    object_group: str
+}
+
+/// The value that an `objectId` of the protocol stands for, or an error message.
+pub fn V8InspectorSession.unwrap_object<C>(x: v8.V8InspectorSession, s: v8.Scope<C>, object_id: str) -> Result<v8.UnwrappedObject, str> needs { v8.Sys } {
+    let out: [u64; 2] = [0; 2]
+    let text = std.text.from_utf8_lossy(take_bytes(v8.Sys.bv8_session_unwrap_object(x.in_scope(s), std.bytes.of_str(object_id), mut out)))
+    if out[0] == 0 || out[1] == 0 { return .Err(text) }
+    .Ok(v8.UnwrappedObject { value: wrap(s, v8.Raw { raw: out[0] }), context: wrap(s, v8.Raw { raw: out[1] }), object_group: text })
+}
+
+/// Pauses at the next statement, once the client has enabled the debugger.
+pub fn V8InspectorSession.schedule_pause_on_next_statement<C>(x: v8.V8InspectorSession, s: v8.Scope<C>, reason: str, detail: str) needs { v8.Sys } {
+    v8.Sys.bv8_session_schedule_pause(x.in_scope(s), std.bytes.of_str(reason), std.bytes.of_str(detail))
+}
+
+pub fn V8InspectorSession.cancel_pause_on_next_statement<C>(x: v8.V8InspectorSession, s: v8.Scope<C>) needs { v8.Sys } {
+    v8.Sys.bv8_session_cancel_pause(x.in_scope(s))
+}
+
+/// An object that the console of the client shows as `$0`. The ones before it become `$1` to `$4`.
+@derive(Copy)
+pub struct Inspectable {
+    /// The object: `v8.inspectable_scope`. It gets `data` and the context.
+    get: std.ffi.CFn<fn(u64, v8.Raw) -> Option<v8.Raw>>
+    /// Gets `data` when the session forgets the object.
+    drop: Option<std.ffi.CFn<fn(u64) -> ()>> = .None
+    data: u64 = 0
+}
+
+pub fn V8InspectorSession.add_inspected_object<C>(x: v8.V8InspectorSession, s: v8.Scope<C>, inspectable: v8.Inspectable) needs { v8.Sys } {
+    v8.Sys.bv8_session_add_inspected_object(x.in_scope(s), inspectable.get, inspectable.drop, inspectable.data)
+}
+
+// --- The bodies of callbacks ---
+
+/// Runs the body of a `V8InspectorClient` callback that returns no handle.
+pub fn inspector_scope(body: (mut v8.Scope<v8.NoContext>) -> ()) needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    callback_body_without_context(v8.Sys.bv8_isolate_current(), anchor, body)
+}
+
+/// The body gets the value, and can leave a string. It can run JavaScript; an exception is ignored.
+pub fn value_subtype_scope(
+    context: v8.Raw,
+    value: v8.Raw,
+    body: (mut v8.Scope<v8.InContext>, v8.Local<v8.Value>, mut v8.Escape<v8.String>) -> (),
+) -> Option<v8.Raw> needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let value = bind<v8.Value>(anchor, value)
+    optional_callback(context, anchor) { s, out => body(mut s, value, mut out) }
+}
+
+/// The body can leave a context.
+pub fn default_context_scope(body: (mut v8.Scope<v8.NoContext>, mut v8.Escape<v8.Context>) -> ()) -> Option<v8.Raw> needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    optional_callback_without_context(anchor, body)
+}
+
+/// The body can leave a URL.
+pub fn resource_name_to_url_scope(body: (mut v8.Scope<v8.NoContext>, mut v8.Escape<v8.String>) -> ()) -> Option<v8.Raw> needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    optional_callback_without_context(anchor, body)
+}
+
+/// The body leaves the object. Without one, `$0` is `undefined`.
+pub fn inspectable_scope(context: v8.Raw, body: (mut v8.Scope<v8.InContext>, mut v8.Escape<v8.Value>) -> ()) -> Option<v8.Raw> needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    optional_callback(context, anchor, body)
+}
+
+// --- Formats ---
+
+/// Converts a message of the protocol. `.None` means that it is not valid CBOR.
+pub fn cbor_to_json(cbor: [u8]) -> Option<Vec<u8>> needs { v8.Sys } {
+    convert_message(cbor, true)
+}
+
+/// Converts a message of the protocol. `.None` means that it is not valid JSON.
+pub fn json_to_cbor(json: [u8]) -> Option<Vec<u8>> needs { v8.Sys } {
+    convert_message(json, false)
+}
+
+priv fn convert_message(message: [u8], to_json: bool) -> Option<Vec<u8>> needs { v8.Sys } {
+    if message.len() == 0 { return .None }
+    let .Some(bytes) = v8.Sys.bv8_convert_protocol_message(message, to_json) else { return .None }
+    .Some(take_bytes(bytes))
+}
