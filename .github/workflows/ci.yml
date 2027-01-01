@@ -14,12 +14,28 @@ concurrency:
 
 env:
   BLOOD_VERSION: 0.0.28
-  BLOOD_SHA256: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
   RUSTY_V8_VERSION: 158.1.0
 
 jobs:
-  linux-x64:
-    runs-on: ubuntu-24.04
+  test:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-24.04
+            archive: linux-x86_64
+            sha256: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+            archive: linux-arm64
+            sha256: 657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce
+          - target: macos-arm64
+            runner: macos-15
+            archive: macos-arm64
+            sha256: 67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -27,13 +43,11 @@ jobs:
         run: |
           archive=$RUNNER_TEMP/blood.tar.gz
           curl -fsSL --retry 3 -o "$archive" \
-            "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
-          echo "$BLOOD_SHA256  $archive" | sha256sum -c -
+            "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-${{ matrix.archive }}.tar.gz"
+          echo "${{ matrix.sha256 }}  $archive" | shasum -a 256 -c -
           mkdir -p "$RUNNER_TEMP/blood"
           tar -xzf "$archive" -C "$RUNNER_TEMP/blood"
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
-      - name: Fetch V8 and build Temporal
-        run: tools/fetch-v8.sh
       - name: Check the generated declarations
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/binding.cc" \
@@ -41,6 +55,7 @@ jobs:
           tools/gen-sys.py --check "$RUNNER_TEMP/binding.cc"
       - run: blood check
       - run: tools/check-compile-fail.py
+      # V8 itself comes from the archives in package.blood.
       - run: blood test
       - name: Run the example
         run: test "$(blood run hello.main)" = "Hello, V8 15.8!"

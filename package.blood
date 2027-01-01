@@ -1,16 +1,33 @@
 /// V8 bindings for Blood, on top of the C ABI in rusty_v8's prebuilt archive.
 ///
-/// Run `tools/fetch-v8.sh` first: it puts both static libraries into `lib/`.
+/// The compiler downloads the static libraries when it first links. The "Native release" workflow
+/// makes the archives.
 Package {
     name: "v8"
     caps: []
     test_caps: []
     ffi: Ffi {
         symbols: ["v8__*", "bv8_*"]
+        archives: [
+            Archive {
+                target: "linux-x64"
+                url: "https://github.com/kt3k/bloody_v8/releases/download/native-v158.1.0-1/bloody_v8-native-linux-x64.tar.gz"
+                sha256: "bbc60dc6b0923b8326a00046d7564a84983e21350b0c6aa417118b890a8d1619"
+            }
+            Archive {
+                target: "linux-arm64"
+                url: "https://github.com/kt3k/bloody_v8/releases/download/native-v158.1.0-1/bloody_v8-native-linux-arm64.tar.gz"
+                sha256: "e75af294cb59dd2eca384d2777617ebfd575e3e5e118b1934b85db109028f84d"
+            }
+            Archive {
+                target: "macos-arm64"
+                url: "https://github.com/kt3k/bloody_v8/releases/download/native-v158.1.0-1/bloody_v8-native-macos-arm64.tar.gz"
+                sha256: "575b28f6cbc2b148081bc45ccbe81ae93d65d146d45a762d7d6c0a775bbbcdcb"
+            }
+        ]
         common: Link {
             c_sources: ["src/shim.c", "src/stubs.c"]
             c_flags: ["-std=c11", "-O2", "-Wall", "-Wextra"]
-            lib_dirs: ["lib"]
             libs: ["rusty_v8", "bloody_v8_temporal"]
         }
         linux: Link { libs: ["dl", "m"], ld_flags: ["-pthread"] }
