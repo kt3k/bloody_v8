@@ -1,0 +1,42 @@
+/// The ICU library inside V8, which does `Intl`, locales and time zones.
+///
+/// All of this is for the whole process, and ICU does not guard it against other threads. So use it
+/// before other threads run JavaScript.
+namespace v8
+
+/// The functions of ICU, such as `v8.Icu.set_common_data_78`.
+pub struct Icu {}
+
+/// Gives ICU its data, which is the file `icudtl.dat` for ICU 78. V8 does not contain it. Without it,
+/// `Intl` and `toLocaleString` do not work. Call this before the first isolate, and only once, because
+/// the copy is never freed. Otherwise returns ICU's `UErrorCode`.
+pub fn Icu.set_common_data_78(data: [u8]) -> Result<(), i32> needs { v8.Sys } {
+    let code = v8.Sys.bv8_icu_set_common_data(data)
+    if code != 0 { .Err(code) } else { .Ok(()) }
+}
+
+/// The default locale as a BCP 47 language tag, such as `en-US`.
+pub fn Icu.get_language_tag() -> str needs { v8.Sys } {
+    let out = Vec.zeroed_u8(1024)
+    let n = v8.Sys.bv8_icu_get_default_locale(mut out)
+    out.truncate(n)
+    out.into_str_lossy()
+}
+
+pub fn Icu.set_default_locale(locale: str) needs { v8.Sys } {
+    assert v8.Sys.bv8_icu_set_default_locale(std.bytes.of_str(locale))
+}
+
+/// The default time zone, such as `America/New_York`. It is `Etc/Unknown` if ICU cannot find it.
+pub fn Icu.get_default_time_zone() -> str needs { v8.Sys } {
+    let out = Vec.zeroed_u8(1024)
+    let n = v8.Sys.bv8_icu_get_default_time_zone(mut out)
+    out.truncate(n)
+    out.into_str_lossy()
+}
+
+/// Returns false if ICU does not know the time zone. Afterwards, tell each isolate with
+/// `Scope.date_time_configuration_change_notification` and `.Skip`.
+pub fn Icu.set_default_time_zone(id: str) -> bool needs { v8.Sys } {
+    v8.Sys.bv8_icu_set_default_time_zone(std.bytes.of_str(id))
+}

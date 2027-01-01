@@ -1,0 +1,101 @@
+/// Strings in other encodings than UTF-8, and strings outside V8's heap.
+namespace v8
+
+/// How V8 stores a new string.
+@derive(Copy, Eq, Show)
+@repr(i32)
+pub enum NewStringType {
+    Normal
+    /// V8 keeps one copy of equal strings. This makes property lookups with the string faster.
+    Internalized
+}
+
+/// Makes a string from Latin-1 text. `.None` means that it is too long.
+pub fn String.new_from_one_byte<C>(s: v8.Scope<C>, units: [u8], new_type: v8.NewStringType) -> Option<v8.Local<v8.String>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.bv8_string_new_from_one_byte(s.isolate, units, new_string_type(new_type)))
+}
+
+/// Makes a string from UTF-16 code units. `.None` means that it is too long.
+pub fn String.new_from_two_byte<C>(s: v8.Scope<C>, units: [u16], new_type: v8.NewStringType) -> Option<v8.Local<v8.String>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.bv8_string_new_from_two_byte(s.isolate, units, new_string_type(new_type)))
+}
+
+priv fn new_string_type(t: v8.NewStringType) -> i32 {
+    match t {
+        .Normal => 0
+        .Internalized => 1
+    }
+}
+
+/// Copies UTF-16 code units from `offset` on, until the string or `out` ends. Returns their number.
+pub fn String.write_v2<C>(l: v8.Local<v8.String>, s: v8.Scope<C>, offset: u64, mut out: [u16]) -> u64 needs { v8.Sys } {
+    v8.Sys.bv8_string_write(l.raw, s.isolate, offset, mut out)
+}
+
+/// Like `write_v2`, but keeps only the low byte of each code unit. So the result is Latin-1 text if
+/// `contains_only_onebyte`.
+pub fn String.write_one_byte_v2<C>(l: v8.Local<v8.String>, s: v8.Scope<C>, offset: u64, mut out: [u8]) -> u64 needs { v8.Sys } {
+    v8.Sys.bv8_string_write_one_byte(l.raw, s.isolate, offset, mut out)
+}
+
+/// What `String.write_utf8_v2` wrote.
+@derive(Copy, Eq, Show)
+pub struct WrittenUtf8 {
+    bytes: u64
+    /// How many UTF-16 code units of the string these bytes stand for.
+    processed_characters: u64
+}
+
+/// Writes UTF-8 until the string ends or the next character does not fit. Lone surrogates become
+/// U+FFFD.
+pub fn String.write_utf8_v2<C>(l: v8.Local<v8.String>, s: v8.Scope<C>, mut out: [u8]) -> v8.WrittenUtf8 needs { v8.Sys } {
+    let processed: [u64; 1] = [0]
+    let bytes = v8.Sys.bv8_string_write_utf8(l.raw, s.isolate, mut out, mut processed)
+    v8.WrittenUtf8 { bytes, processed_characters: processed[0] }
+}
+
+/// Makes a string whose Latin-1 text is outside V8's heap, where it does not burden the garbage
+/// collector. Good for large source texts. V8 frees the text.
+pub fn String.new_external_onebyte<C>(s: v8.Scope<C>, units: [u8]) -> Option<v8.Local<v8.String>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.bv8_string_new_external_one_byte(s.isolate, units))
+}
+
+/// Like `new_external_onebyte`, for UTF-16 code units.
+pub fn String.new_external_twobyte<C>(s: v8.Scope<C>, units: [u16]) -> Option<v8.Local<v8.String>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.bv8_string_new_external_two_byte(s.isolate, units))
+}
+
+pub fn String.is_external_onebyte(l: v8.Local<v8.String>) -> bool needs { v8.Sys } {
+    v8.Sys.string_is_external_one_byte(l.raw)
+}
+
+pub fn String.is_external_twobyte(l: v8.Local<v8.String>) -> bool needs { v8.Sys } {
+    v8.Sys.string_is_external_two_byte(l.raw)
+}
+
+/// Latin-1 text that all isolates can share as external strings. Its memory is never freed, so make
+/// each one once.
+///
+/// A snapshot does not hold the text if `CreateParams.external_references` has it: see
+/// `ExternalReference.one_byte_const`.
+@derive(Copy)
+pub struct OneByteConst { priv address: u64 }
+
+pub fn String.create_external_onebyte_const(units: [u8]) -> v8.OneByteConst needs { v8.Sys } {
+    v8.OneByteConst { address: v8.Sys.bv8_const_string_new(units) }
+}
+
+/// For snapshots of strings that `String.new_from_onebyte_const` makes.
+pub fn ExternalReference.one_byte_const(text: v8.OneByteConst) -> v8.ExternalReference {
+    v8.ExternalReference.external(text.address)
+}
+
+/// Makes a string that uses the memory of `text`.
+pub fn String.new_from_onebyte_const<C>(s: v8.Scope<C>, text: v8.OneByteConst) -> Option<v8.Local<v8.String>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.bv8_const_string_get(s.isolate, text.address))
+}
+
+/// The number that JavaScript objects use as a hash for this name. It is never 0.
+pub fn Name.get_identity_hash<T: v8.IsName>(l: v8.Local<T>) -> i32 needs { v8.Sys } {
+    v8.Sys.name_get_identity_hash(l.raw)
+}

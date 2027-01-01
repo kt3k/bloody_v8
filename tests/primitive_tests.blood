@@ -47,24 +47,6 @@ test "lone surrogates become U+FFFD" {
     }
 }
 
-// Only the parts about internal strings: external strings are not bound yet.
-test "external_strings" {
-    provide { v8.Sys } {
-        with_isolate { s =>
-            // two-byte "internal" test
-            let gradients = v8.String.new(s, "∇gradients")
-            assert !v8.String.is_external(gradients)
-            assert !v8.String.is_onebyte(gradients)
-            assert !v8.String.contains_only_onebyte(gradients)
-            // one-byte "internal" test
-            let latin1 = v8.String.new(s, "latin-1")
-            assert !v8.String.is_external(latin1)
-            assert v8.String.is_onebyte(latin1)
-            assert v8.String.contains_only_onebyte(latin1)
-        }
-    }
-}
-
 test "string_concat" {
     provide { v8.Sys } {
         with_isolate { s =>

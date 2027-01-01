@@ -40,7 +40,8 @@ Boolean: New Value
 FixedArray: Length Get
 PrimitiveArray: New Length Set Get
 String: Empty Concat Length Utf8Length WriteUtf8_v2 IsExternal IsOneByte ContainsOnlyOneByte
-  StringEquals InternalizeString
+  StringEquals InternalizeString IsExternalOneByte IsExternalTwoByte
+Name: GetIdentityHash
 Symbol: New For ForApi Description GetAsyncIterator GetHasInstance GetIsConcatSpreadable GetIterator
   GetMatch GetReplace GetSearch GetSplit GetToPrimitive GetToStringTag GetUnscopables GetDispose
   GetAsyncDispose
@@ -126,7 +127,7 @@ TYPED_ARRAYS = [
     "Int32Array", "Float16Array", "Float32Array", "Float64Array", "BigUint64Array", "BigInt64Array",
 ]
 FREE = ["Null", "Undefined"]
-C_FILES = ["shim.c", "serializer.c", "fast_api.c", "cppgc.c", "heap.c", "inspector.c"]
+C_FILES = ["shim.c", "serializer.c", "fast_api.c", "cppgc.c", "heap.c", "inspector.c", "strings.c"]
 
 # Pointer parameters that may be NULL, besides those named `*_or_null`.
 NULLABLE = {
@@ -155,6 +156,8 @@ NULL_RESULTS = {
     "bv8_property_descriptor_set",
     "StackTrace__CurrentStackTrace", "bv8_backing_store_new",
     "bv8_gc_upgrade", "bv8_gc_get_reference", "bv8_gc_get_member", "bv8_gc_get_weak_member",
+    "bv8_string_new_from_one_byte", "bv8_string_new_from_two_byte", "bv8_const_string_get",
+    "bv8_string_new_external_one_byte", "bv8_string_new_external_two_byte",
     "bv8_gc_unwrap", "bv8_session_wrap_object", "bv8_convert_protocol_message",
 }
 SCALARS = {
@@ -277,8 +280,8 @@ def parameter(function, text):
     const = ctype.startswith("const ")
     pointer = ctype.count("*") + array
     base = re.sub(r"\bconst\b|[*&]", "", ctype).strip()
-    if base in ("uint64_t", "uint8_t", "char", "void") and pointer:
-        element = "u64" if base == "uint64_t" else "u8"
+    if base in ("uint64_t", "uint16_t", "uint8_t", "char", "void") and pointer:
+        element = {"uint64_t": "u64", "uint16_t": "u16"}.get(base, "u8")
         return f"@ptr {'' if const else 'mut '}{label}: [{element}]", None
     if pointer == 2 or (array and pointer):
         return f"@ptr {label}: [Raw]", None

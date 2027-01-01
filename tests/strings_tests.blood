@@ -1,0 +1,199 @@
+// Ported from rusty_v8's tests/test_api.rs and tests/test_simdutf.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+test "one_byte_string_paths_round_trip" {
+    provide { v8.Sys } {
+        with_isolate { s =>
+            let sizes: [u64; 10] = [1, 2, 3, 31, 32, 33, 127, 128, 129, 4097]
+            for n in sizes {
+                for unit in ["a", "é", "世界", "🦕"] {
+                    let text = unit.repeat(n)
+                    let local = v8.String.new(s, text)
+                    assert v8.String.to_str_lossy(local, s) == text
+                    let out = Vec.zeroed_u8(text.len() + 4)
+                    let written = v8.String.write_utf8_v2(local, s, mut out)
+                    assert written.bytes == text.len()
+                    assert written.processed_characters == v8.String.length(local)
+                }
+            }
+        }
+    }
+}
+
+test "external_strings" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let json = v8.String.new_external_onebyte(s, std.bytes.of_str("{\"a\": 1, \"b\": 2}")).get()?
+            assert v8.json_parse(s, json) is .Some(_)
+            assert v8.String.length(json) == 16
+            assert v8.String.is_external(json)
+            assert v8.String.is_external_onebyte(json)
+            assert !v8.String.is_external_twobyte(json)
+            assert v8.String.is_onebyte(json)
+            assert v8.String.contains_only_onebyte(json)
+
+            let units: [u16; 4] = [0xDD95, 0x0020, 0xD83E, 0xDD95]
+            let two_byte = v8.String.new_external_twobyte(s, units).get()?
+            assert v8.String.to_str_lossy(two_byte, s) == "\u{FFFD} 🦕"
+            assert v8.String.length(two_byte) == 4
+            assert v8.String.is_external(two_byte)
+            assert !v8.String.is_external_onebyte(two_byte)
+            assert v8.String.is_external_twobyte(two_byte)
+            assert !v8.String.is_onebyte(two_byte)
+            assert !v8.String.contains_only_onebyte(two_byte)
+
+            let gradients = v8.String.new(s, "∇gradients")
+            assert !v8.String.is_external(gradients)
+            assert !v8.String.is_external_onebyte(gradients)
+            assert !v8.String.is_external_twobyte(gradients)
+            assert !v8.String.is_onebyte(gradients)
+
+            let latin1 = v8.String.new(s, "latin-1")
+            assert !v8.String.is_external(latin1)
+            assert !v8.String.is_external_onebyte(latin1)
+            assert !v8.String.is_external_twobyte(latin1)
+            assert v8.String.is_onebyte(latin1)
+
+            let text = v8.String.create_external_onebyte_const(std.bytes.of_str("const static"))
+            let a = v8.String.new_from_onebyte_const(s, text).get()?
+            let b = v8.String.new_from_onebyte_const(s, text).get()?
+            assert v8.String.is_external(a)
+            assert v8.String.is_external_onebyte(a)
+            assert !v8.String.is_external_twobyte(a)
+            assert v8.String.is_onebyte(a)
+            assert v8.String.contains_only_onebyte(a)
+            assert a.strict_equals(v8.String.new(s, "const static"))
+            assert a.strict_equals(b)
+        }?
+    }
+}
+
+test "latin1_to_utf8" {
+    provide { v8.Sys } {
+        assert v8.Simdutf.latin1_to_utf8(std.bytes.of_str("hello world")) == std.bytes.of_str("hello world")
+        assert std.text.from_utf8_lossy(v8.Simdutf.latin1_to_utf8([0xC0, 0xE9])) == "Àé"
+        assert std.text.from_utf8_lossy(v8.Simdutf.latin1_to_utf8([0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0xC0, 0xE9])) == "ABCDEFGHÀé"
+        assert v8.Simdutf.latin1_to_utf8([]).len() == 0
+    }
+}
+
+test "latin1_to_utf8_roundtrip" {
+    provide { v8.Sys } {
+        let utf8 = v8.Simdutf.latin1_to_utf8([0x63, 0x61, 0x66, 0xE9])
+        assert std.text.from_utf8_lossy(utf8) == "café"
+        let back = v8.Simdutf.utf8_to_latin1(utf8).get()?
+        assert back.len() == 4
+        assert back[3] == 0xE9
+        assert v8.Simdutf.utf8_to_latin1(std.bytes.of_str("世界")) is .None
+        assert v8.Simdutf.utf8_to_latin1([0xFF]) is .None
+    }
+}
+
+test "validate_ascii" {
+    provide { v8.Sys } {
+        assert v8.Simdutf.validate_ascii(std.bytes.of_str("hello"))
+        assert !v8.Simdutf.validate_ascii(std.bytes.of_str("café"))
+    }
+}
+
+test "validate_utf8" {
+    provide { v8.Sys } {
+        assert v8.Simdutf.validate_utf8(std.bytes.of_str("hello 🌍"))
+        assert !v8.Simdutf.validate_utf8([0xFF, 0xFE])
+    }
+}
+
+test "base64_roundtrip" {
+    provide { v8.Sys } {
+        let input = std.bytes.of_str("Hello, World!")
+        let text = v8.Simdutf.binary_to_base64(input, .Default)
+        assert text == "SGVsbG8sIFdvcmxkIQ=="
+        let .Ok(decoded) = v8.Simdutf.base64_to_binary(std.bytes.of_str(text), .Default, .Loose) else { assert false }
+        assert decoded == input
+    }
+}
+
+test "base64_url_safe" {
+    provide { v8.Sys } {
+        let text = v8.Simdutf.binary_to_base64([0xFB, 0xFF, 0xFE], .Url)
+        assert !text.contains("+")
+        assert !text.contains("/")
+        let .Ok(decoded) = v8.Simdutf.base64_to_binary(std.bytes.of_str(text), .Url, .Loose) else { assert false }
+        assert decoded.len() == 3
+        assert decoded[0] == 0xFB
+    }
+}
+
+test "icu_set_common_data_fail" {
+    provide { v8.Sys } {
+        assert v8.Icu.set_common_data_78([1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0]) is .Err(_)
+        assert v8.Icu.set_common_data_78(Vec.zeroed_u8(64)) is .Err(_)
+    }
+}
+
+// Ours.
+
+test "base64_errors" {
+    provide { v8.Sys } {
+        let .Err(error) = v8.Simdutf.base64_to_binary(std.bytes.of_str("SGV%"), .Default, .Loose) else { assert false }
+        assert error.code == 7
+        assert error.position == 3
+        assert v8.Simdutf.base64_to_binary(std.bytes.of_str("SGVsbG8"), .Default, .Loose) is .Ok(_)
+        assert v8.Simdutf.base64_to_binary(std.bytes.of_str("SGVsbG8"), .Default, .Strict) is .Err(_)
+    }
+}
+
+test "string_encodings" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let bytes: [u8; 3] = [0x61, 0xE9, 0x62]
+            let latin1 = v8.String.new_from_one_byte(s, bytes, .Internalized).get()?
+            assert v8.String.to_str_lossy(latin1, s) == "aéb"
+            let units: [u16; 3] = [0x4E16, 0xD83E, 0xDD95]
+            let wide = v8.String.new_from_two_byte(s, units, .Normal).get()?
+            assert v8.String.to_str_lossy(wide, s) == "世🦕"
+            assert v8.String.length(v8.String.new_from_one_byte(s, [], .Normal).get()?) == 0
+
+            let out: [u8; 2] = [0; 2]
+            assert v8.String.write_one_byte_v2(latin1, s, 1, mut out) == 2
+            assert out[0] == 0xE9 && out[1] == 0x62
+            assert v8.String.write_one_byte_v2(latin1, s, 2, mut out) == 1
+            assert v8.String.write_one_byte_v2(latin1, s, 9, mut out) == 0
+
+            let wide_out: [u16; 8] = [0; 8]
+            assert v8.String.write_v2(wide, s, 0, mut wide_out) == 3
+            assert wide_out[0] == 0x4E16 && wide_out[2] == 0xDD95 && wide_out[3] == 0
+
+            // The dinosaur needs four bytes.
+            let small: [u8; 6] = [0; 6]
+            assert v8.String.write_utf8_v2(wide, s, mut small) == v8.WrittenUtf8 { bytes: 3, processed_characters: 1 }
+            assert v8.Name.get_identity_hash(wide) != 0
+        }?
+    }
+}
+
+test "external_strings_are_collected" {
+    provide { v8.Sys } {
+        with_gc { s =>
+            for _ in 0..1000 { s.nested { s => assert v8.String.new_external_onebyte(s, Vec.zeroed_u8(1000)) is .Some(_) } }
+            s.request_garbage_collection_for_testing()
+        }
+    }
+}
+
+test "external_const_string_in_snapshot" {
+    provide { v8.Sys } {
+        let text = v8.String.create_external_onebyte_const(std.bytes.of_str("globalThis.kept = () => 'from the const text'"))
+        let references: Vec<v8.ExternalReference> = [v8.ExternalReference.one_byte_const(text)]
+        let data = make_snapshot(.{ external_references: references.clone() }, .Clear) { s =>
+            let .Some(source) = v8.String.new_from_onebyte_const(s, text) else { assert false }
+            let .Some(script) = v8.Script.compile(s, source) else { assert false }
+            assert v8.Script.run(script, s) is .Some(_)
+        }
+        with_snapshot(.{ snapshot_blob: .Some(data), external_references: references }) { s =>
+            assert is_true(s, "kept() === 'from the const text'")
+            assert is_true(s, "kept.toString() === `() => 'from the const text'`")
+        }
+    }
+}

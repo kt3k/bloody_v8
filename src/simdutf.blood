@@ -1,0 +1,99 @@
+/// Fast conversions between encodings, from the simdutf library inside V8.
+namespace v8
+
+/// The functions of simdutf, such as `v8.Simdutf.validate_ascii`.
+pub struct Simdutf {}
+
+pub fn Simdutf.validate_ascii(input: [u8]) -> bool needs { v8.Sys } { v8.Sys.bv8_validate_ascii(input) }
+
+pub fn Simdutf.validate_utf8(input: [u8]) -> bool needs { v8.Sys } { v8.Sys.bv8_validate_utf8(input) }
+
+/// Converts Latin-1 to UTF-8.
+pub fn Simdutf.latin1_to_utf8(input: [u8]) -> Vec<u8> needs { v8.Sys } {
+    let out = Vec.zeroed_u8(v8.Sys.bv8_utf8_length_from_latin1(input))
+    let n = v8.Sys.bv8_latin1_to_utf8(input, mut out)
+    out.truncate(n)
+    out
+}
+
+/// Converts UTF-8 to Latin-1. `.None` means that the input is not valid, or that Latin-1 lacks one of
+/// its characters.
+pub fn Simdutf.utf8_to_latin1(input: [u8]) -> Option<Vec<u8>> needs { v8.Sys } {
+    let out = Vec.zeroed_u8(input.len())
+    let n = v8.Sys.bv8_utf8_to_latin1(input, mut out)
+    if n == 0 && input.len() > 0 { return .None }
+    out.truncate(n)
+    .Some(out)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Base64Options {
+    /// `+`, `/` and padding.
+    Default
+    /// `-`, `_` and no padding.
+    Url
+    DefaultNoPadding
+    UrlWithPadding
+}
+
+/// What to do if the last group of base64 is not full.
+@derive(Copy, Eq, Show)
+pub enum LastChunkHandling {
+    /// Decodes it, with or without padding.
+    Loose
+    /// Refuses it without padding.
+    Strict
+    /// Leaves it out if it has no padding.
+    StopBeforePartial
+    /// Leaves it out always.
+    OnlyFullChunks
+}
+
+priv fn base64_options(o: v8.Base64Options) -> u64 {
+    match o {
+        .Default => 0
+        .Url => 1
+        .DefaultNoPadding => 2
+        .UrlWithPadding => 3
+    }
+}
+
+priv fn last_chunk(l: v8.LastChunkHandling) -> u64 {
+    match l {
+        .Loose => 0
+        .Strict => 1
+        .StopBeforePartial => 2
+        .OnlyFullChunks => 3
+    }
+}
+
+/// Why simdutf refused base64.
+@derive(Copy, Eq, Show)
+pub struct Base64Error {
+    /// simdutf's `error_code`, such as 7 for a character that is not base64.
+    code: i32
+    /// Where in the input it is.
+    position: u64
+}
+
+/// Decodes base64. Like the web platform, it skips ASCII white space.
+pub fn Simdutf.base64_to_binary(input: [u8], options: v8.Base64Options, last: v8.LastChunkHandling) -> Result<Vec<u8>, v8.Base64Error> needs { v8.Sys } {
+    let out = Vec.zeroed_u8(v8.Sys.bv8_maximal_binary_length_from_base64(input))
+    let count: [u64; 1] = [0]
+    let code = v8.Sys.bv8_base64_to_binary(input, mut out, base64_options(options), last_chunk(last), mut count)
+    if code != 0 { return .Err(v8.Base64Error { code, position: count[0] }) }
+    out.truncate(count[0])
+    .Ok(out)
+}
+
+pub fn Simdutf.base64_length_from_binary(length: u64, options: v8.Base64Options) -> u64 needs { v8.Sys } {
+    v8.Sys.bv8_base64_length_from_binary(length, base64_options(options))
+}
+
+/// Encodes bytes as base64.
+pub fn Simdutf.binary_to_base64(input: [u8], options: v8.Base64Options) -> str needs { v8.Sys } {
+    let out = Vec.zeroed_u8(v8.Simdutf.base64_length_from_binary(input.len(), options))
+    let n = v8.Sys.bv8_binary_to_base64(input, mut out, base64_options(options))
+    out.truncate(n)
+    out.into_str_lossy()
+}
