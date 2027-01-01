@@ -20,7 +20,8 @@ Isolate: GetCurrentContext GetEnteredOrMicrotaskContext GetMicrotasksPolicy SetM
   RequestGarbageCollectionForTesting ClearKeptObjects HasPendingBackgroundTasks
   GetCurrentHostDefinedOptions GetDataFromSnapshotOnce SetPromiseHook SetPrepareStackTraceCallback
   SetHostInitializeImportMetaObjectCallback SetHostImportModuleDynamicallyCallback
-  AddMessageListener SetCaptureStackTraceForUncaughtExceptions SetWasmStreamingCallback
+  GetHeapStatistics NumberOfHeapSpaces AdjustAmountOfExternalAllocatedMemory SetIdle
+  DateTimeConfigurationChangeNotification AddMessageListener SetCaptureStackTraceForUncaughtExceptions SetWasmStreamingCallback
 HandleScope: CONSTRUCT DESTRUCT
 Local: New
 Global: New
@@ -56,7 +57,7 @@ Signature: New
 Object: New New__with_prototype_and_properties Get GetIndex GetPrototype Set SetIndex SetPrototype
   CreateDataProperty DefineOwnProperty GetIdentityHash GetCreationContext GetConstructorName
   GetOwnPropertyNames GetPropertyNames Has HasIndex HasOwnProperty Delete DeleteIndex
-  InternalFieldCount GetInternalField SetInternalField SetIntegrityLevel GetPrivate SetPrivate
+  InternalFieldCount GetInternalField SetInternalField IsApiWrapper SetIntegrityLevel GetPrivate SetPrivate
   DeletePrivate HasPrivate GetPropertyAttributes GetOwnPropertyDescriptor GetRealNamedProperty
   HasRealNamedProperty GetRealNamedPropertyAttributes PreviewEntries IsCallable IsConstructor
   CallAsFunction CallAsConstructor SetAccessor SetLazyDataProperty
@@ -125,6 +126,7 @@ TYPED_ARRAYS = [
     "Int32Array", "Float16Array", "Float32Array", "Float64Array", "BigUint64Array", "BigInt64Array",
 ]
 FREE = ["Null", "Undefined"]
+C_FILES = ["shim.c", "serializer.c", "fast_api.c", "cppgc.c", "heap.c"]
 
 # Pointer parameters that may be NULL, besides those named `*_or_null`.
 NULLABLE = {
@@ -152,6 +154,8 @@ NULL_RESULTS = {
     "bv8_isolate_create_blob", "bv8_property_descriptor_value", "bv8_property_descriptor_get",
     "bv8_property_descriptor_set",
     "StackTrace__CurrentStackTrace", "bv8_backing_store_new",
+    "bv8_gc_upgrade", "bv8_gc_get_reference", "bv8_gc_get_member", "bv8_gc_get_weak_member",
+    "bv8_gc_unwrap",
 }
 SCALARS = {
     "bool": "bool", "int": "i32", "int32_t": "i32", "uint32_t": "u32", "int64_t": "i64",
@@ -162,9 +166,10 @@ ENUMS = {
     "PropertyAttribute", "IntegrityLevel", "ConstructorBehavior", "SideEffectType",
     "RegExp::Flags", "Promise::PromiseState", "Module::Status", "ModuleImportPhase",
     "Isolate::GarbageCollectionType", "PropertyHandlerFlags", "Intrinsic", "BackingStoreInitializationMode",
+    "Isolate::TimeZoneDetection",
 }
 STRUCTS = {
-    "HandleScope": "HandleScopeBuffer", "ReturnValue<Value>": "ReturnSlot", "Location": "Location",
+    "HandleScope": "HandleScopeBuffer", "HeapStatistics": "HeapStatistics", "ReturnValue<Value>": "ReturnSlot", "Location": "Location",
     "Maybe<bool>": "MaybeBool", "Maybe<double>": "MaybeF64", "Maybe<int64_t>": "MaybeI64",
     "Maybe<uint32_t>": "MaybeU32", "Maybe<int32_t>": "MaybeI32",
     "Maybe<PropertyAttribute>": "MaybeI32",
@@ -177,6 +182,8 @@ HANDLES = {
     "WasmStream": "WasmStreamPtr", "CompiledWasmModule": "CompiledWasmModulePtr",
     "WasmModuleCompilation": "WasmModuleCompilationPtr", "SharedTable": "SharedTablePtr",
     "Serializer": "SerializerPtr", "Deserializer": "DeserializerPtr",
+    "Remote": "RemotePtr", "Persistent": "PersistentPtr", "WeakPersistent": "WeakPersistentPtr",
+    "FastOneByteString": "FastOneByteString", "FastApiCallbackOptions": "FastApiCallbackOptions",
     "ValueSerializer": "ValueSerializerPtr", "ValueDeserializer": "ValueDeserializerPtr",
 }
 CALLBACKS = {
@@ -197,6 +204,10 @@ CALLBACKS = {
     "MessageCallback": "std.ffi.CFn<fn(v8.Raw, v8.Raw) -> ()>",
     "WasmStreamingCallback": "std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>",
     "WasmResolutionCallback": "std.ffi.CFn<fn(u64, Option<v8.Raw>, Option<v8.Raw>) -> ()>",
+    "HeapChunkCallback": "std.ffi.CFn<fn(u64, [u8]) -> bool>",
+    "NearHeapLimitCallback": "std.ffi.CFn<fn(u64, u64, u64) -> u64>",
+    "GCCallback": "std.ffi.CFn<fn(v8.IsolatePtr, i32, i32, u64) -> ()>",
+    "InterruptCallback": "std.ffi.CFn<fn(v8.IsolatePtr, u64) -> ()>",
     "FinalizerCallback": "std.ffi.CFn<fn(v8.IsolatePtr, u64) -> ()>",
     "GuaranteedFinalizerCallback": "std.ffi.CFn<fn(u64) -> ()>",
     "DataCloneErrorCallback": "std.ffi.CFn<fn(v8.Raw) -> ()>",
@@ -340,7 +351,7 @@ def main():
         raise SystemExit(__doc__)
     binding = pathlib.Path(args[0]).read_text()
     binding += "\n" + expand_macros(binding)
-    shim = "\n".join((ROOT / "src" / f).read_text() for f in ("shim.c", "serializer.c"))
+    shim = "\n".join((ROOT / "src" / f).read_text() for f in C_FILES)
     out = HEADER
     functions = list(FREE)
     group = None

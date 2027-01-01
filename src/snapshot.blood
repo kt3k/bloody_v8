@@ -22,16 +22,21 @@ pub enum FunctionCodeHandling {
 @derive(Copy)
 pub struct ExternalReference { priv address: u64 }
 
-pub fn ExternalReference.function(callback: std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>) -> v8.ExternalReference needs { v8.Sys } {
-    .{ address: v8.Sys.bv8_address_of_function(callback) }
+pub fn ExternalReference.function(callback: std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>) -> v8.ExternalReference {
+    .{ address: callback.raw() }
 }
 
-pub fn ExternalReference.getter(callback: std.ffi.CFn<fn(v8.Raw, v8.PropertyCallbackInfo) -> ()>) -> v8.ExternalReference needs { v8.Sys } {
-    .{ address: v8.Sys.bv8_address_of_getter(callback) }
+pub fn ExternalReference.getter(callback: std.ffi.CFn<fn(v8.Raw, v8.PropertyCallbackInfo) -> ()>) -> v8.ExternalReference {
+    .{ address: callback.raw() }
 }
 
-pub fn ExternalReference.setter(callback: std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.PropertyCallbackInfo) -> ()>) -> v8.ExternalReference needs { v8.Sys } {
-    .{ address: v8.Sys.bv8_address_of_setter(callback) }
+pub fn ExternalReference.setter(callback: std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.PropertyCallbackInfo) -> ()>) -> v8.ExternalReference {
+    .{ address: callback.raw() }
+}
+
+/// For any other callback, such as an interceptor.
+pub fn ExternalReference.callback<F>(callback: std.ffi.CFn<F>) -> v8.ExternalReference {
+    .{ address: callback.raw() }
 }
 
 /// For the value of an `External`. It must not be 0.

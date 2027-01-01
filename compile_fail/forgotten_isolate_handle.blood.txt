@@ -1,0 +1,7 @@
+// expect: linear_not_consumed
+namespace compile_fail
+
+pub fn case(s: v8.Scope<v8.NoContext>) needs { v8.Sys } {
+    let handle = s.thread_safe_handle()
+    let _ = handle.terminate_execution()
+}

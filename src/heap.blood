@@ -1,0 +1,244 @@
+/// The heap: statistics, snapshots, and callbacks around garbage collections.
+namespace v8
+
+/// Sizes in bytes, as `performance.memory` and `process.memoryUsage()` show them.
+@repr(C)
+pub struct HeapStatistics {
+    total_heap_size: u64
+    total_heap_size_executable: u64
+    total_physical_size: u64
+    total_available_size: u64
+    used_heap_size: u64
+    heap_size_limit: u64
+    /// What V8 itself allocated outside the heap.
+    malloced_memory: u64
+    /// The contents of `ArrayBuffer`s.
+    external_memory: u64
+    peak_malloced_memory: u64
+    does_zap_garbage: bool
+    /// A number that only grows means a leak of contexts.
+    number_of_native_contexts: u64
+    number_of_detached_contexts: u64
+    total_global_handles_size: u64
+    used_global_handles_size: u64
+    /// Since the isolate was made.
+    total_allocated_bytes: u64
+}
+
+pub fn Scope.get_heap_statistics<C>(s: v8.Scope<C>) -> v8.HeapStatistics needs { v8.Sys } {
+    let out = v8.HeapStatistics {
+        total_heap_size: 0, total_heap_size_executable: 0, total_physical_size: 0, total_available_size: 0, used_heap_size: 0,
+        heap_size_limit: 0, malloced_memory: 0, external_memory: 0, peak_malloced_memory: 0, does_zap_garbage: false,
+        number_of_native_contexts: 0, number_of_detached_contexts: 0, total_global_handles_size: 0, used_global_handles_size: 0,
+        total_allocated_bytes: 0,
+    }
+    v8.Sys.isolate_get_heap_statistics(s.isolate, mut out)
+    out
+}
+
+/// A part of the heap. Sizes are in bytes.
+pub struct HeapSpaceStatistics {
+    /// Such as `old_space`.
+    space_name: str
+    space_size: u64
+    space_used_size: u64
+    space_available_size: u64
+    physical_space_size: u64
+}
+
+pub fn Scope.number_of_heap_spaces<C>(s: v8.Scope<C>) -> u64 needs { v8.Sys } {
+    v8.Sys.isolate_number_of_heap_spaces(s.isolate)
+}
+
+/// `.None` if `index` is not less than `Scope.number_of_heap_spaces`.
+pub fn Scope.get_heap_space_statistics<C>(s: v8.Scope<C>, index: u64) -> Option<v8.HeapSpaceStatistics> needs { v8.Sys } {
+    let numbers: [u64; 4] = [0; 4]
+    let name: [u8; 64] = [0; 64]
+    let n = v8.Sys.bv8_heap_space_statistics(s.isolate, index, mut numbers, mut name)
+    if n == 0 { return .None }
+    .Some(v8.HeapSpaceStatistics {
+        space_name: std.text.from_utf8_lossy(name[..n])
+        space_size: numbers[0]
+        space_used_size: numbers[1]
+        space_available_size: numbers[2]
+        physical_space_size: numbers[3]
+    })
+}
+
+/// How much memory code takes, in bytes.
+pub struct HeapCodeStatistics {
+    /// Optimized code.
+    code_and_metadata_size: u64
+    bytecode_and_metadata_size: u64
+    external_script_source_size: u64
+    cpu_profiler_metadata_size: u64
+}
+
+pub fn Scope.get_heap_code_and_metadata_statistics<C>(s: v8.Scope<C>) -> Option<v8.HeapCodeStatistics> needs { v8.Sys } {
+    let numbers: [u64; 4] = [0; 4]
+    if !v8.Sys.bv8_heap_code_statistics(s.isolate, mut numbers) { return .None }
+    .Some(v8.HeapCodeStatistics {
+        code_and_metadata_size: numbers[0]
+        bytecode_and_metadata_size: numbers[1]
+        external_script_source_size: numbers[2]
+        cpu_profiler_metadata_size: numbers[3]
+    })
+}
+
+/// Tells V8 how much memory its objects keep alive outside the heap, so that it collects garbage in
+/// time. `change_in_bytes` is negative when memory is freed. Returns the new total.
+pub fn Scope.adjust_amount_of_external_allocated_memory<C>(s: v8.Scope<C>, change_in_bytes: i64) -> i64 needs { v8.Sys } {
+    v8.Sys.isolate_adjust_amount_of_external_allocated_memory(s.isolate, change_in_bytes)
+}
+
+/// A snapshot of the heap as JSON, which the Memory panel of Chrome DevTools can open. It is large.
+pub fn Scope.take_heap_snapshot<C>(s: v8.Scope<C>) -> Vec<u8> needs { v8.Sys } {
+    take_bytes(v8.Sys.bv8_heap_snapshot(s.isolate))
+}
+
+/// Like `Scope.take_heap_snapshot`, in parts: `callback` gets `data` and the next bytes. It returns
+/// false to stop. It must not use V8.
+pub fn Scope.stream_heap_snapshot<C>(s: v8.Scope<C>, callback: std.ffi.CFn<fn(u64, [u8]) -> bool>, data: u64) needs { v8.Sys } {
+    v8.Sys.bv8_heap_snapshot_stream(s.isolate, callback, data)
+}
+
+// --- Callbacks ---
+
+/// Calls `callback` when the heap is almost full. It gets `data`, the current limit and the initial
+/// one, and returns the new limit. If that is not higher, V8 ends the process soon.
+///
+/// The callback must not run JavaScript, but it can use an `IsolateHandle` to stop it.
+pub fn Scope.add_near_heap_limit_callback<C>(s: v8.Scope<C>, callback: std.ffi.CFn<fn(u64, u64, u64) -> u64>, data: u64) needs { v8.Sys } {
+    v8.Sys.bv8_add_near_heap_limit_callback(s.isolate, callback, data)
+}
+
+/// Undoes `Scope.add_near_heap_limit_callback`, and sets the limit to `heap_limit` bytes unless that
+/// is 0. Traps in V8 if the callback was not added.
+pub fn Scope.remove_near_heap_limit_callback<C>(s: v8.Scope<C>, callback: std.ffi.CFn<fn(u64, u64, u64) -> u64>, heap_limit: u64) needs { v8.Sys } {
+    v8.Sys.bv8_remove_near_heap_limit_callback(s.isolate, callback, heap_limit)
+}
+
+/// Kinds of garbage collection.
+@derive(Copy, Eq, Show)
+pub struct GCType {
+    scavenge: bool = false
+    minor_mark_sweep: bool = false
+    mark_sweep_compact: bool = false
+    incremental_marking: bool = false
+    process_weak_callbacks: bool = false
+}
+
+/// All kinds.
+pub fn GCType.all() -> v8.GCType {
+    v8.GCType { scavenge: true, minor_mark_sweep: true, mark_sweep_compact: true, incremental_marking: true, process_weak_callbacks: true }
+}
+
+/// The kind that a callback got.
+pub fn GCType.from_code(code: i32) -> v8.GCType {
+    v8.GCType {
+        scavenge: code & 1 != 0
+        minor_mark_sweep: code & 2 != 0
+        mark_sweep_compact: code & 4 != 0
+        incremental_marking: code & 8 != 0
+        process_weak_callbacks: code & 16 != 0
+    }
+}
+
+priv fn GCType.code(t: v8.GCType) -> i32 {
+    (if t.scavenge { 1 } else { 0 }) + (if t.minor_mark_sweep { 2 } else { 0 }) + (if t.mark_sweep_compact { 4 } else { 0 }) + (if t.incremental_marking { 8 } else { 0 }) + (if t.process_weak_callbacks { 16 } else { 0 })
+}
+
+/// Calls `callback` before each garbage collection of a kind in `types`.
+///
+/// It gets the isolate, the kind for `GCType.from_code`, V8's `GCCallbackFlags`, and `data`. It must
+/// not make or use objects in the heap.
+pub fn Scope.add_gc_prologue_callback<C>(s: v8.Scope<C>, callback: std.ffi.CFn<fn(v8.IsolatePtr, i32, i32, u64) -> ()>, data: u64, types: v8.GCType) needs { v8.Sys } {
+    v8.Sys.bv8_add_gc_callback(s.isolate, false, callback, data, GCType.code(types))
+}
+
+/// Like `Scope.add_gc_prologue_callback`, after each garbage collection.
+pub fn Scope.add_gc_epilogue_callback<C>(s: v8.Scope<C>, callback: std.ffi.CFn<fn(v8.IsolatePtr, i32, i32, u64) -> ()>, data: u64, types: v8.GCType) needs { v8.Sys } {
+    v8.Sys.bv8_add_gc_callback(s.isolate, true, callback, data, GCType.code(types))
+}
+
+/// Undoes `Scope.add_gc_prologue_callback` with the same callback and data.
+pub fn Scope.remove_gc_prologue_callback<C>(s: v8.Scope<C>, callback: std.ffi.CFn<fn(v8.IsolatePtr, i32, i32, u64) -> ()>, data: u64) needs { v8.Sys } {
+    v8.Sys.bv8_remove_gc_callback(s.isolate, false, callback, data)
+}
+
+/// Undoes `Scope.add_gc_epilogue_callback` with the same callback and data.
+pub fn Scope.remove_gc_epilogue_callback<C>(s: v8.Scope<C>, callback: std.ffi.CFn<fn(v8.IsolatePtr, i32, i32, u64) -> ()>, data: u64) needs { v8.Sys } {
+    v8.Sys.bv8_remove_gc_callback(s.isolate, true, callback, data)
+}
+
+// --- Other threads ---
+
+/// Controls an isolate from any thread. It can outlive the isolate; then its functions return false.
+///
+/// It is linear: end it with `IsolateHandle.release`.
+pub linear struct IsolateHandle { priv ptr: v8.RemotePtr }
+
+@derive(Copy)
+@repr(transparent)
+pub struct RemotePtr { priv raw: u64 }
+
+pub fn Scope.thread_safe_handle<C>(s: v8.Scope<C>) -> v8.IsolateHandle needs { v8.Sys } {
+    v8.IsolateHandle { ptr: v8.Sys.bv8_remote_of(s.isolate) }
+}
+
+/// Another handle to the same isolate.
+pub fn IsolateHandle.share(h: v8.IsolateHandle) -> v8.IsolateHandle needs { v8.Sys } {
+    v8.IsolateHandle { ptr: v8.Sys.bv8_remote_share(h.ptr) }
+}
+
+pub fn IsolateHandle.release(move h: v8.IsolateHandle) needs { v8.Sys } {
+    let v8.IsolateHandle { ptr } = move h
+    v8.Sys.bv8_remote_release(ptr)
+}
+
+/// Stops the JavaScript that is running with an exception that it cannot catch.
+pub fn IsolateHandle.terminate_execution(h: v8.IsolateHandle) -> bool needs { v8.Sys } {
+    v8.Sys.bv8_remote_terminate_execution(h.ptr)
+}
+
+/// Allows JavaScript to run again after `terminate_execution`.
+pub fn IsolateHandle.cancel_terminate_execution(h: v8.IsolateHandle) -> bool needs { v8.Sys } {
+    v8.Sys.bv8_remote_cancel_terminate_execution(h.ptr)
+}
+
+/// Whether the exception of `terminate_execution` is on its way.
+pub fn IsolateHandle.is_execution_terminating(h: v8.IsolateHandle) -> bool needs { v8.Sys } {
+    v8.Sys.bv8_remote_is_execution_terminating(h.ptr)
+}
+
+/// Interrupts the JavaScript that is running, or that runs next, and calls `callback` with `data` on the
+/// isolate's thread. Write its body with `v8.interrupt_scope`. V8 drops the request if the isolate runs
+/// no more JavaScript.
+pub fn IsolateHandle.request_interrupt(h: v8.IsolateHandle, callback: std.ffi.CFn<fn(v8.IsolatePtr, u64) -> ()>, data: u64) -> bool needs { v8.Sys } {
+    v8.Sys.bv8_remote_request_interrupt(h.ptr, callback, data)
+}
+
+/// Runs the body of an interrupt callback. It must not run JavaScript.
+pub fn interrupt_scope(isolate: v8.IsolatePtr, body: (mut v8.Scope<v8.NoContext>) -> ()) needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    callback_body_without_context(isolate, anchor, body)
+}
+
+// --- Hints ---
+
+/// Tells V8 that the program waits for events, so that a profiler does not count the time.
+pub fn Scope.set_idle<C>(s: v8.Scope<C>, is_idle: bool) needs { v8.Sys } {
+    v8.Sys.isolate_set_idle(s.isolate, is_idle)
+}
+
+/// Whether to ask the system for the time zone again.
+@derive(Copy, Eq, Show)
+pub enum TimeZoneDetection {
+    Skip
+    Redetect
+}
+
+/// Tells V8 that the time zone or another setting for dates changed.
+pub fn Scope.date_time_configuration_change_notification<C>(s: v8.Scope<C>, detection: v8.TimeZoneDetection) needs { v8.Sys } {
+    v8.Sys.isolate_date_time_configuration_change_notification(s.isolate, if detection == .Redetect { 1 } else { 0 })
+}

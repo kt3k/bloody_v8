@@ -1,0 +1,484 @@
+// Ported from rusty_v8's tests/test_api.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+extern service FastFunctions {
+    @c_symbol("bv8_test_slow")
+    fn slow() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_slow_add")
+    fn slow_add() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_slow_external")
+    fn slow_external() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_fast_add")
+    fn add() -> std.ffi.CFn<fn(v8.Raw, u32, u32, v8.FastApiCallbackOptions) -> u32>
+
+    @c_symbol("bv8_test_fast_empty_buffer")
+    fn empty_buffer() -> std.ffi.CFn<fn(v8.Raw, v8.Raw) -> ()>
+
+    @c_symbol("bv8_test_fast_sequence")
+    fn sequence() -> std.ffi.CFn<fn(v8.Raw, u32, u32, v8.Raw) -> u32>
+
+    @c_symbol("bv8_test_fast_arraybuffer")
+    fn arraybuffer() -> std.ffi.CFn<fn(v8.Raw, u32, u32, v8.Raw) -> u32>
+
+    @c_symbol("bv8_test_fast_typedarray")
+    fn typedarray() -> std.ffi.CFn<fn(v8.Raw, v8.Raw) -> u32>
+
+    @c_symbol("bv8_test_fast_receiver")
+    fn receiver() -> std.ffi.CFn<fn(v8.Raw) -> u32>
+
+    @c_symbol("bv8_test_fast_overload_1")
+    fn overload_1() -> std.ffi.CFn<fn(v8.Raw, u32) -> ()>
+
+    @c_symbol("bv8_test_fast_overload_2")
+    fn overload_2() -> std.ffi.CFn<fn(v8.Raw, u32, u32) -> ()>
+
+    @c_symbol("bv8_test_fast_data")
+    fn options_data() -> std.ffi.CFn<fn(v8.Raw, v8.FastApiCallbackOptions) -> ()>
+
+    @c_symbol("bv8_test_fast_onebytestring")
+    fn onebytestring() -> std.ffi.CFn<fn(v8.Raw, v8.FastOneByteString) -> u32>
+
+    @c_symbol("bv8_test_fast_multiply")
+    fn multiply() -> std.ffi.CFn<fn(v8.Raw, u64, u64) -> u64>
+
+    @c_symbol("bv8_test_fast_pointer")
+    fn pointer() -> std.ffi.CFn<fn(v8.Raw, v8.FastPointer) -> v8.FastPointer>
+
+    @c_symbol("bv8_test_fast_numbers")
+    fn numbers() -> std.ffi.CFn<fn(v8.Raw, bool, i32, i64, f32, f64) -> f64>
+}
+
+/// Records which function ran.
+priv fn ran(s: v8.Scope<v8.InContext>, name: str) needs { v8.Sys } {
+    set_global(s, "who", v8.String.new(s, name))
+}
+
+@c_fn("bv8_test_slow")
+pub fn fast_test_slow(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { s, _args, rv =>
+        ran(s, "slow")
+        rv.set_bool(false)
+    }
+}
+
+@c_fn("bv8_test_slow_add")
+pub fn fast_test_slow_add(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { s, args, rv =>
+        ran(s, "slow")
+        rv.set_uint32((args.get(0).uint32_value(s) ?? 0) + (args.get(1).uint32_value(s) ?? 0))
+    }
+}
+
+@c_fn("bv8_test_slow_external")
+pub fn fast_test_slow_external(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { s, _args, rv =>
+        ran(s, "slow")
+        rv.set(v8.External.new(s, 4096))
+    }
+}
+
+@c_fn("bv8_test_fast_add")
+pub fn fast_test_add(receiver: v8.Raw, a: u32, b: u32, options: v8.FastApiCallbackOptions) -> u32 needs { v8.Sys } {
+    v8.fast_callback_scope { s =>
+        ran(s, "fast")
+        assert s.fast_data(options).is_undefined()
+    }
+    a + b
+}
+
+@c_fn("bv8_test_fast_empty_buffer")
+pub fn fast_test_empty_buffer(receiver: v8.Raw, buffer: v8.Raw) needs { v8.Sys } {
+    v8.fast_callback_scope { s =>
+        assert is_true(s, "who === 'slow'")
+        ran(s, "fast")
+        let .Some(view) = v8.Uint8Array.try_from(s.fast_value(buffer)) else { assert false }
+        assert v8.ArrayBufferView.byte_length(view) == 0
+    }
+}
+
+@c_fn("bv8_test_fast_sequence")
+pub fn fast_test_sequence(receiver: v8.Raw, a: u32, b: u32, array: v8.Raw) -> u32 needs { v8.Sys } {
+    v8.fast_callback_scope { s =>
+        ran(s, "fast")
+        let .Some(array) = v8.Array.try_from(s.fast_value(array)) else { assert false }
+        assert v8.Array.length(array) == 2
+        a + b + 2
+    }
+}
+
+@c_fn("bv8_test_fast_arraybuffer")
+pub fn fast_test_arraybuffer(receiver: v8.Raw, a: u32, b: u32, data: v8.Raw) -> u32 needs { v8.Sys } {
+    v8.fast_callback_scope { s =>
+        ran(s, "fast")
+        let .Some(view) = v8.Uint32Array.try_from(s.fast_value(data)) else { assert false }
+        let bytes: [u8; 8] = [0; 8]
+        assert v8.ArrayBufferView.copy_contents(view, mut bytes) == 8
+        a + b + bytes[0].to_u32()
+    }
+}
+
+@c_fn("bv8_test_fast_typedarray")
+pub fn fast_test_typedarray(receiver: v8.Raw, data: v8.Raw) -> u32 needs { v8.Sys } {
+    v8.fast_callback_scope { s =>
+        ran(s, "fast")
+        let .Some(view) = v8.Uint8Array.try_from(s.fast_value(data)) else { assert false }
+        let bytes: [u8; 8] = [0; 8]
+        assert v8.ArrayBufferView.copy_contents(view, mut bytes) == 3
+        assert bytes[0] == 4 && bytes[1] == 5 && bytes[2] == 6
+        (bytes[0] + bytes[1] + bytes[2]).to_u32()
+    }
+}
+
+@c_fn("bv8_test_fast_receiver")
+pub fn fast_test_receiver(receiver: v8.Raw) -> u32 needs { v8.Sys } {
+    v8.fast_callback_scope { s =>
+        ran(s, "fast")
+        let .Some(object) = v8.Object.try_from(s.fast_value(receiver)) else { assert false }
+        let .Some(field) = object.get_internal_field(s, 0) else { assert false }
+        let .Some(value) = v8.Value.try_from(field) else { assert false }
+        value.uint32_value(s) ?? 0
+    }
+}
+
+@c_fn("bv8_test_fast_overload_1")
+pub fn fast_test_overload_1(receiver: v8.Raw, p0: u32) needs { v8.Sys } {
+    v8.fast_callback_scope { s => ran(s, "fast_fn") }
+    assert p0 == 1
+}
+
+@c_fn("bv8_test_fast_overload_2")
+pub fn fast_test_overload_2(receiver: v8.Raw, p0: u32, p1: u32) needs { v8.Sys } {
+    v8.fast_callback_scope { s => ran(s, "fast_fn2") }
+    assert p0 == 1 && p1 == 2
+}
+
+@c_fn("bv8_test_fast_data")
+pub fn fast_test_data(receiver: v8.Raw, options: v8.FastApiCallbackOptions) needs { v8.Sys } {
+    v8.fast_callback_scope { s =>
+        let .Some(external) = v8.External.try_from(s.fast_data(options)) else { assert false }
+        if v8.External.value(external) == 4096 { ran(s, "fast") }
+    }
+}
+
+@c_fn("bv8_test_fast_onebytestring")
+pub fn fast_test_onebytestring(receiver: v8.Raw, data: v8.FastOneByteString) -> u32 needs { v8.Sys } {
+    assert data.to_vec() == std.bytes.of_str("hello")
+    v8.fast_callback_scope { s => ran(s, "fast") }
+    data.length().to_u32()
+}
+
+@c_fn("bv8_test_fast_multiply")
+pub fn fast_test_multiply(receiver: v8.Raw, a: u64, b: u64) -> u64 needs { v8.Sys } {
+    v8.fast_callback_scope { s => ran(s, "fast") }
+    assert a == 9_007_199_254_740_991 && b == 646
+    a * b
+}
+
+@c_fn("bv8_test_fast_pointer")
+pub fn fast_test_pointer(receiver: v8.Raw, data: v8.FastPointer) -> v8.FastPointer needs { v8.Sys } {
+    assert data.address == 4096
+    v8.fast_callback_scope { s => ran(s, "fast") }
+    .{ address: 0 }
+}
+
+@c_fn("bv8_test_fast_numbers")
+pub fn fast_test_numbers(receiver: v8.Raw, a: bool, b: i32, c: i64, d: f32, e: f64) -> f64 needs { v8.Sys } {
+    v8.fast_callback_scope { s => ran(s, "fast") }
+    if a && b == -2 && c == -3 && d == 0.5 { e } else { 0.0 }
+}
+
+/// Runs `body` with a context in which JavaScript can use `%OptimizeFunctionOnNextCall`.
+priv fn with_natives(body: (mut v8.Scope<v8.InContext>) -> () fails E) needs { v8.Sys } fails E {
+    let _ = v8.set_flags_from_string("--allow_natives_syntax --turbo_fast_api_calls")
+    with_context { s =>
+        set_global(s, "who", v8.String.new(s, "none"))
+        body(mut s)?
+    }?
+}
+
+/// Makes the global function `name`.
+priv fn fast_global(s: v8.Scope<v8.InContext>, name: str, slow: std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>, overloads: [v8.CFunction]) needs { v8.Sys } {
+    let template = v8.FunctionTemplate.build_fast(s, slow, .{}, overloads)
+    let .Some(function) = v8.FunctionTemplate.get_function(template, s) else { assert false }
+    set_global(s, name, function)
+}
+
+/// Runs code that first calls the slow function and then the fast one.
+priv fn slow_then_fast(s: v8.Scope<v8.InContext>, slow: str, fast: str) needs { v8.Sys } {
+    assert eval(s, slow) is .Some(_)
+    assert is_true(s, "who === 'slow'")
+    assert eval(s, fast) is .Some(_)
+    assert is_true(s, "who === 'fast'")
+}
+
+test "test_fast_calls" {
+    provide { v8.Sys, FastFunctions } {
+        with_natives { s =>
+            fast_global(s, "func", FastFunctions.slow_add(), [v8.CFunction.new3(FastFunctions.add())])
+            slow_then_fast(
+                s,
+                "function f(x, y) { return func(x, y); }
+                 %PrepareFunctionForOptimization(f);
+                 if (42 !== f(19, 23)) throw 'unexpected';",
+                "%OptimizeFunctionOnNextCall(f);
+                 if (42 !== f(19, 23)) throw 'unexpected';",
+            )
+        }
+    }
+}
+
+test "test_fast_calls_empty_buffer" {
+    provide { v8.Sys, FastFunctions } {
+        with_natives { s =>
+            fast_global(s, "func", FastFunctions.slow(), [v8.CFunction.new1(FastFunctions.empty_buffer())])
+            slow_then_fast(
+                s,
+                "function f(arr) { func(arr); }
+                 %PrepareFunctionForOptimization(f);
+                 f(new Uint8Array(0));",
+                "%OptimizeFunctionOnNextCall(f);
+                 f(new Uint8Array(0));",
+            )
+        }
+    }
+}
+
+test "test_fast_calls_sequence" {
+    provide { v8.Sys, FastFunctions } {
+        with_natives { s =>
+            fast_global(s, "func", FastFunctions.slow(), [v8.CFunction.new3(FastFunctions.sequence())])
+            slow_then_fast(
+                s,
+                "function f(x, y, data) { return func(x, y, data); }
+                 %PrepareFunctionForOptimization(f);
+                 const arr = [3, 4];
+                 f(1, 2, arr);",
+                "%OptimizeFunctionOnNextCall(f);
+                 if (f(1, 2, arr) !== 5) throw 'unexpected';",
+            )
+        }
+    }
+}
+
+test "test_fast_calls_arraybuffer" {
+    provide { v8.Sys, FastFunctions } {
+        with_natives { s =>
+            fast_global(s, "func", FastFunctions.slow(), [v8.CFunction.new3(FastFunctions.arraybuffer())])
+            slow_then_fast(
+                s,
+                "function f(x, y, data) { return func(x, y, data); }
+                 %PrepareFunctionForOptimization(f);
+                 const arr = new Uint32Array([3, 4]);
+                 f(1, 2, arr);",
+                "%OptimizeFunctionOnNextCall(f);
+                 if (f(1, 2, arr) !== 6) throw 'unexpected';",
+            )
+        }
+    }
+}
+
+test "test_fast_calls_typedarray" {
+    provide { v8.Sys, FastFunctions } {
+        with_natives { s =>
+            fast_global(s, "func", FastFunctions.slow(), [v8.CFunction.new1(FastFunctions.typedarray())])
+            slow_then_fast(
+                s,
+                "function f(data) { return func(data); }
+                 %PrepareFunctionForOptimization(f);
+                 const arr = new Uint8Array([4, 5, 6]);
+                 f(arr);",
+                "%OptimizeFunctionOnNextCall(f);
+                 if (f(arr) !== 15) throw 'unexpected';",
+            )
+        }
+    }
+}
+
+// rusty_v8 stores a pointer in the internal field; here it is a number.
+test "test_fast_calls_reciever" {
+    provide { v8.Sys, FastFunctions } {
+        with_natives { s =>
+            let template = v8.ObjectTemplate.new(s)
+            v8.ObjectTemplate.set_internal_field_count(template, 1)
+            let object = v8.ObjectTemplate.new_instance(template, s).get()?
+            assert object.set_internal_field(0, v8.Integer.new(s, 69))
+            fast_global(s, "func", FastFunctions.slow(), [v8.CFunction.new0(FastFunctions.receiver())])
+            set_global(s, "obj", object)
+            slow_then_fast(
+                s,
+                "obj.method = func;
+                 function f() { return obj.method(); }
+                 %PrepareFunctionForOptimization(f);
+                 f();",
+                "%OptimizeFunctionOnNextCall(f);
+                 if (f() !== 69) throw 'unexpected';",
+            )
+        }?
+    }
+}
+
+test "test_fast_calls_overload" {
+    provide { v8.Sys, FastFunctions } {
+        with_natives { s =>
+            let overloads = [v8.CFunction.new1(FastFunctions.overload_1()), v8.CFunction.new2(FastFunctions.overload_2())]
+            fast_global(s, "func", FastFunctions.slow(), overloads)
+            assert eval(
+                s,
+                "function f1(p0) { return func(p0); }
+                 function f2(p0, p1) { return func(p0, p1); }
+                 %PrepareFunctionForOptimization(f1);
+                 %PrepareFunctionForOptimization(f2);
+                 f1(1);
+                 f2(1, 2);",
+            ) is .Some(_)
+            assert is_true(s, "who === 'slow'")
+            assert eval(s, "%OptimizeFunctionOnNextCall(f1); f1(1);") is .Some(_)
+            assert is_true(s, "who === 'fast_fn'")
+            assert eval(s, "%OptimizeFunctionOnNextCall(f2); f2(1, 2);") is .Some(_)
+            assert is_true(s, "who === 'fast_fn2'")
+        }
+    }
+}
+
+test "test_fast_calls_callback_options_data" {
+    provide { v8.Sys, FastFunctions } {
+        with_natives { s =>
+            let options = v8.FunctionOptions { data: .Some(v8.External.new(s, 4096).to_value()) }
+            let template = v8.FunctionTemplate.build_fast(s, FastFunctions.slow(), options, [v8.CFunction.new1(FastFunctions.options_data())])
+            set_global(s, "func", v8.FunctionTemplate.get_function(template, s).get()?)
+            slow_then_fast(
+                s,
+                "function f() { return func(); }
+                 %PrepareFunctionForOptimization(f);
+                 f();",
+                "%OptimizeFunctionOnNextCall(f);
+                 f();",
+            )
+        }?
+    }
+}
+
+test "test_fast_calls_onebytestring" {
+    provide { v8.Sys, FastFunctions } {
+        with_natives { s =>
+            fast_global(s, "func", FastFunctions.slow(), [v8.CFunction.new1(FastFunctions.onebytestring())])
+            slow_then_fast(
+                s,
+                "function f(data) { return func(data); }
+                 %PrepareFunctionForOptimization(f);
+                 const str = 'hello';
+                 f(str);",
+                "%OptimizeFunctionOnNextCall(f);
+                 if (f(str) !== 5) throw 'unexpected';",
+            )
+        }
+    }
+}
+
+test "test_fast_calls_i64representation" {
+    provide { v8.Sys, FastFunctions } {
+        with_natives { s =>
+            fast_global(s, "func_number", FastFunctions.slow(), [v8.CFunction.new2(FastFunctions.multiply())])
+            let big = v8.CFunction.new2(FastFunctions.multiply()).with_int64_representation(.BigInt)
+            fast_global(s, "func_bigint", FastFunctions.slow(), [big])
+            slow_then_fast(
+                s,
+                "function f(a, b) { return func_number(a, b); }
+                 %PrepareFunctionForOptimization(f);
+                 f(1, 2);",
+                // The correct answer is 5818650718562680186: data is lost.
+                "%OptimizeFunctionOnNextCall(f);
+                 if (f(Number.MAX_SAFE_INTEGER, 646) != 5818650718562680000) throw 'unexpected';",
+            )
+            slow_then_fast(
+                s,
+                "function g(a, b) { return func_bigint(a, b); }
+                 %PrepareFunctionForOptimization(g);
+                 g(1n, 2n);",
+                "%OptimizeFunctionOnNextCall(g);
+                 if (g(BigInt(Number.MAX_SAFE_INTEGER), 646n) != 5818650718562680186n) throw 'unexpected';",
+            )
+        }
+    }
+}
+
+test "test_fast_calls_pointer" {
+    provide { v8.Sys, FastFunctions } {
+        with_natives { s =>
+            fast_global(s, "func", FastFunctions.slow_external(), [v8.CFunction.new1(FastFunctions.pointer())])
+            slow_then_fast(
+                s,
+                "function f(data) { return func(data); }
+                 %PrepareFunctionForOptimization(f);
+                 const external = f(null);
+                 if (typeof external !== 'object' || external === null ||
+                     Object.keys(external).length > 0 || Object.getPrototypeOf(external) !== null) {
+                   throw 'an external should be an empty object with no prototype';
+                 }",
+                "%OptimizeFunctionOnNextCall(f);
+                 if (f(external) !== null) throw 'a null pointer should be null';",
+            )
+        }
+    }
+}
+
+// Ours.
+test "fast_calls_numbers_and_flags" {
+    provide { v8.Sys, FastFunctions } {
+        with_natives { s =>
+            let f = v8.CFunction.new5(FastFunctions.numbers()).with_flags(1, .{ enforce_range: true })
+            fast_global(s, "func", FastFunctions.slow(), [f])
+            slow_then_fast(
+                s,
+                "function f(a, b, c, d, e) { return func(a, b, c, d, e); }
+                 %PrepareFunctionForOptimization(f);
+                 f(true, -2, -3, 0.5, 1.25);",
+                "%OptimizeFunctionOnNextCall(f);
+                 if (f(true, -2, -3, 0.5, 1.25) !== 1.25) throw 'unexpected';",
+            )
+        }
+    }
+}
+
+// Ours.
+test "function_template_signature" {
+    provide { v8.Sys, FastFunctions } {
+        with_context { s =>
+            let class = v8.FunctionTemplate.new(s, FastFunctions.slow())
+            let signature = v8.Signature.new(s, class)
+            let method = v8.FunctionTemplate.with_options(s, FastFunctions.slow(), .{ signature: .Some(signature), side_effect_type: .HasNoSideEffect })
+            v8.FunctionTemplate.prototype_template(class, s).set_property(v8.String.new(s, "method"), method, .{})
+            set_global(s, "C", v8.FunctionTemplate.get_function(class, s).get()?)
+            assert is_true(s, "new C().method() === false")
+            assert is_true(s, "try { C.prototype.method.call({}); false } catch (e) { e instanceof TypeError }")
+        }?
+    }
+}
+
+// Ours.
+test "fast_calls_from_snapshot" {
+    provide { v8.Sys, FastFunctions } {
+        let _ = v8.set_flags_from_string("--allow_natives_syntax --turbo_fast_api_calls")
+        let overloads = [v8.CFunction.new3(FastFunctions.sequence())]
+        let references = v8.ExternalReference.fast_overloads(overloads)
+        references.push(v8.ExternalReference.function(FastFunctions.slow()))
+        let data = make_snapshot(.{ external_references: references.clone() }, .Keep) { s =>
+            fast_global(s, "func", FastFunctions.slow(), overloads)
+        }
+        with_snapshot(.{ snapshot_blob: .Some(data), external_references: references }) { s =>
+            slow_then_fast(
+                s,
+                "function f(x, y, data) { return func(x, y, data); }
+                 %PrepareFunctionForOptimization(f);
+                 const arr = [3, 4];
+                 f(1, 2, arr);",
+                "%OptimizeFunctionOnNextCall(f);
+                 if (f(1, 2, arr) !== 5) throw 'unexpected';",
+            )
+        }
+    }
+}

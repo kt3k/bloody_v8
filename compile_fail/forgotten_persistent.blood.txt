@@ -1,0 +1,7 @@
+// expect: linear_not_consumed
+namespace compile_fail
+
+pub fn case(s: v8.Scope<v8.NoContext>) needs { v8.Sys } {
+    let object = v8.make_garbage_collected(s, .{ name: "Object", tag: 1 })
+    assert object.is_alive()
+}

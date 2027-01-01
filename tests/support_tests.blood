@@ -47,3 +47,21 @@ pub fn with_gc(body: (mut v8.Scope<v8.InContext>) -> () fails E) needs { v8.Sys 
     let _ = v8.set_flags_from_string("--expose_gc")
     with_context(body)?
 }
+
+// Counters for callbacks that cannot use V8. A counter is a `std.hot` box, so it is a `u64`.
+
+pub fn counter_new() -> u64 { std.hot.box_new(Counter { count: 0 }) }
+
+pub struct Counter { count: u64 }
+
+pub fn counter_get(counter: u64) -> u64 {
+    std.hot.try_with_box<Counter, u64>(counter, |c: Counter| -> u64 { c.count }) ?? 0
+}
+
+/// Adds one.
+pub fn counter_add(counter: u64) {
+    assert std.hot.try_with_box_mut<Counter, bool>(counter, |mut c: Counter| -> bool {
+        c.count = c.count + 1
+        true
+    }) == .Some(true)
+}

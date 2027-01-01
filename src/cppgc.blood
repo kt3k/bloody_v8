@@ -1,0 +1,154 @@
+/// Objects outside JavaScript that V8's garbage collector manages (cppgc, also named Oilpan).
+///
+/// A `Global` from such an object to a JavaScript object that refers back to it is a leak: neither side
+/// can go first. A reference in a slot is visible to the collector, which can then free both.
+namespace v8
+
+/// What `v8.make_garbage_collected` makes an object from.
+pub struct GarbageCollected {
+    /// How heap snapshots show the object.
+    name: str
+    /// What `Local.unwrap` checks, so that it does not return an object of another kind.
+    tag: u16
+    /// Your data. It can be a `std.hot` box.
+    data: u64 = 0
+    /// Gets `data` when the collector frees the object, at the latest when the isolate is disposed. It
+    /// must not use V8.
+    drop: Option<std.ffi.CFn<fn(u64) -> ()>> = .None
+    /// How many slots the object has for JavaScript values. Like all slots, they start empty.
+    references: u32 = 0
+    /// How many slots it has for other objects of this kind.
+    members: u32 = 0
+    /// How many slots it has for other objects that it does not keep alive.
+    weak_members: u32 = 0
+}
+
+/// Keeps a garbage-collected object alive, and gives access to it.
+///
+/// It is linear: end it with `Persistent.release`, before or after you dispose its isolate. Keep it on
+/// the thread of its isolate. All functions but `is_alive` and `release` trap after the isolate is gone.
+pub linear struct Persistent { priv ptr: v8.PersistentPtr }
+
+/// Refers to a garbage-collected object without keeping it alive. End it with `WeakPersistent.release`.
+pub linear struct WeakPersistent { priv ptr: v8.WeakPersistentPtr }
+
+/// A `cppgc::Persistent*`.
+@derive(Copy)
+@repr(transparent)
+pub struct PersistentPtr { priv raw: u64 }
+
+/// A `cppgc::WeakPersistent*`.
+@derive(Copy)
+@repr(transparent)
+pub struct WeakPersistentPtr { priv raw: u64 }
+
+priv fn persistent_option(ptr: Option<v8.PersistentPtr>) -> Option<v8.Persistent> {
+    let .Some(ptr) = ptr else { return .None }
+    .Some(v8.Persistent { ptr })
+}
+
+/// Makes an object in the heap of the isolate.
+pub fn make_garbage_collected<C>(s: v8.Scope<C>, object: v8.GarbageCollected) -> v8.Persistent needs { v8.Sys } {
+    v8.Persistent { ptr: v8.Sys.bv8_gc_new(s.isolate, object.name, object.data, object.drop, object.tag.to_u32(), object.references, object.members, object.weak_members) }
+}
+
+/// Whether the isolate of the object still exists.
+pub fn Persistent.is_alive(p: v8.Persistent) -> bool needs { v8.Sys } {
+    v8.Sys.bv8_gc_is_alive(p.ptr)
+}
+
+/// Another `Persistent` for the same object.
+pub fn Persistent.share(p: v8.Persistent) -> v8.Persistent needs { v8.Sys } {
+    v8.Persistent { ptr: v8.Sys.bv8_gc_share(p.ptr) }
+}
+
+/// Stops keeping the object alive.
+pub fn Persistent.release(move p: v8.Persistent) needs { v8.Sys } {
+    let v8.Persistent { ptr } = move p
+    v8.Sys.bv8_gc_release(ptr)
+}
+
+pub fn Persistent.is_same(p: v8.Persistent, other: v8.Persistent) -> bool needs { v8.Sys } {
+    v8.Sys.bv8_gc_is_same(p.ptr, other.ptr)
+}
+
+/// `GarbageCollected.data`.
+pub fn Persistent.data(p: v8.Persistent) -> u64 needs { v8.Sys } {
+    v8.Sys.bv8_gc_data(p.ptr)
+}
+
+/// `GarbageCollected.tag`.
+pub fn Persistent.tag(p: v8.Persistent) -> u16 needs { v8.Sys } {
+    v8.Sys.bv8_gc_tag(p.ptr).to_u16()
+}
+
+/// Refers to `value` from the slot at `index`, or empties the slot. Traps if there is no such slot.
+pub fn Persistent.set_reference<C>(p: v8.Persistent, s: v8.Scope<C>, index: u32, value: Option<v8.Local<v8.Value>>) needs { v8.Sys } {
+    v8.Sys.bv8_gc_set_reference(p.ptr, s.isolate, index, raw_option(value))
+}
+
+/// The value in the slot at `index`.
+pub fn Persistent.get_reference<C>(p: v8.Persistent, s: v8.Scope<C>, index: u32) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.bv8_gc_get_reference(p.ptr, s.isolate, index))
+}
+
+/// Refers to `other`, which must be in the same isolate. Traps if there is no such slot.
+pub fn Persistent.set_member(p: v8.Persistent, index: u32, other: v8.Persistent) needs { v8.Sys } {
+    v8.Sys.bv8_gc_set_member(p.ptr, index, .Some(other.ptr))
+}
+
+pub fn Persistent.clear_member(p: v8.Persistent, index: u32) needs { v8.Sys } {
+    v8.Sys.bv8_gc_set_member(p.ptr, index, .None)
+}
+
+/// The object in the slot at `index`.
+pub fn Persistent.get_member(p: v8.Persistent, index: u32) -> Option<v8.Persistent> needs { v8.Sys } {
+    persistent_option(v8.Sys.bv8_gc_get_member(p.ptr, index))
+}
+
+/// Refers to `other` without keeping it alive. Traps if there is no such slot.
+pub fn Persistent.set_weak_member(p: v8.Persistent, index: u32, other: v8.Persistent) needs { v8.Sys } {
+    v8.Sys.bv8_gc_set_weak_member(p.ptr, index, .Some(other.ptr))
+}
+
+pub fn Persistent.clear_weak_member(p: v8.Persistent, index: u32) needs { v8.Sys } {
+    v8.Sys.bv8_gc_set_weak_member(p.ptr, index, .None)
+}
+
+/// The object in the slot at `index`, or `.None` if the collector freed it.
+pub fn Persistent.get_weak_member(p: v8.Persistent, index: u32) -> Option<v8.Persistent> needs { v8.Sys } {
+    persistent_option(v8.Sys.bv8_gc_get_weak_member(p.ptr, index))
+}
+
+pub fn Persistent.downgrade(p: v8.Persistent) -> v8.WeakPersistent needs { v8.Sys } {
+    v8.WeakPersistent { ptr: v8.Sys.bv8_gc_downgrade(p.ptr) }
+}
+
+/// Keeps the object alive again, or returns `.None` if it is gone.
+pub fn WeakPersistent.upgrade(w: v8.WeakPersistent) -> Option<v8.Persistent> needs { v8.Sys } {
+    persistent_option(v8.Sys.bv8_gc_upgrade(w.ptr))
+}
+
+pub fn WeakPersistent.release(move w: v8.WeakPersistent) needs { v8.Sys } {
+    let v8.WeakPersistent { ptr } = move w
+    v8.Sys.bv8_gc_weak_release(ptr)
+}
+
+/// Whether the object can have a garbage-collected object behind it. This holds for instances of a
+/// `FunctionTemplate`.
+pub fn Local.is_api_wrapper<T: v8.IsObject>(o: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.object_is_api_wrapper(o.raw)
+}
+
+/// Puts `object` behind `o`, which then keeps it alive. Traps unless `o.is_api_wrapper()`.
+pub fn Local.wrap<T: v8.IsObject, C>(o: v8.Local<T>, s: v8.Scope<C>, object: v8.Persistent) needs { v8.Sys } {
+    assert o.is_api_wrapper()
+    v8.Sys.bv8_gc_wrap(s.isolate, o.raw, object.ptr)
+}
+
+/// The object that `Local.wrap` put behind `o`. `.None` means that there is none, or one with another
+/// tag.
+pub fn Local.unwrap<T: v8.IsObject, C>(o: v8.Local<T>, s: v8.Scope<C>, tag: u16) -> Option<v8.Persistent> needs { v8.Sys } {
+    if !o.is_api_wrapper() { return .None }
+    persistent_option(v8.Sys.bv8_gc_unwrap(s.isolate, o.raw, tag.to_u32()))
+}

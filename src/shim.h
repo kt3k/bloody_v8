@@ -1,0 +1,87 @@
+/* What our C files share. */
+#ifndef BLOODY_V8_SHIM_H
+#define BLOODY_V8_SHIM_H
+#include <limits.h>
+#include <pthread.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct Isolate Isolate;
+typedef struct Platform Platform;
+/* Any `v8::Local<T>`, as the pointer that rusty_v8 passes. */
+typedef const void *Handle;
+
+/* Names that do not clash with others in the program. */
+#define allocate bloody_v8_allocate
+#define annex_of bloody_v8_annex_of
+#define annex_release bloody_v8_annex_release
+#define bytes_new bloody_v8_bytes_new
+#define current_platform bloody_v8_current_platform
+#define node_init bloody_v8_node_init
+#define node_link bloody_v8_node_link
+#define node_unlink bloody_v8_node_unlink
+#define remote_close bloody_v8_remote_close
+#define remote_new bloody_v8_remote_new
+
+/* A `std::shared_ptr`. Its reference count is atomic. */
+typedef struct {
+  void *pointers[2];
+} SharedPtr;
+
+/* A copy of bytes whose length Blood cannot know in advance. `bv8_bytes_take` frees it. */
+typedef struct {
+  size_t length;
+  uint8_t data[];
+} Bytes;
+
+Bytes *bytes_new(const void *data, size_t length);
+/* Traps on failure. The memory is zero. */
+void *allocate(size_t size);
+
+/* What must act when its isolate goes away. Nodes form a circular list with the `Annex` as head. */
+typedef struct Node {
+  struct Node *previous, *next;
+} Node;
+
+void node_init(Node *);
+void node_link(Node *head, Node *);
+void node_unlink(Node *);
+
+/* `v8::StartupData`. */
+typedef struct {
+  const char *data;
+  int raw_size;
+} StartupData;
+typedef struct SnapshotCreator SnapshotCreator;
+typedef void (*PromiseRejectCallback)(Handle promise, int event, Handle value);
+
+/* What other threads use to reach an isolate. */
+typedef struct Remote Remote;
+Remote *remote_new(Isolate *);
+/* Waits until no thread uses the isolate. */
+void remote_close(Remote *);
+
+/* Outlives its isolate for as long as a handle refers to it, so that releasing a handle after the
+ * isolate is gone is harmless. An isolate and its handles stay on one thread. */
+typedef struct {
+  Isolate *isolate; /* NULL once disposed. */
+  size_t handles;   /* Globals, weak handles and Wasm streams. */
+  Node weaks, streams;
+  PromiseRejectCallback on_promise_reject;
+  SnapshotCreator *creator; /* NULL unless this isolate makes a snapshot. */
+  StartupData blob;         /* Owns `data`. */
+  uint64_t *external_references;
+  Remote *remote; /* NULL once the isolate is disposed. */
+} Annex;
+
+Annex *annex_of(Isolate *);
+void annex_release(Annex *);
+
+/* The platform of this process. */
+Platform *current_platform(void);
+void bv8_initialize(void);
+
+#endif

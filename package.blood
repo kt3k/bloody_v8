@@ -27,7 +27,7 @@ Package {
             }
         ]
         common: Link {
-            c_sources: ["src/shim.c", "src/serializer.c", "src/stubs.c"]
+            c_sources: ["src/shim.c", "src/serializer.c", "src/fast_api.c", "src/cppgc.c", "src/heap.c", "src/stubs.c"]
             c_flags: ["-std=c11", "-O2", "-Wall", "-Wextra"]
             libs: ["rusty_v8", "bloody_v8_temporal"]
         }

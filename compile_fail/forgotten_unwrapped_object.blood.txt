@@ -1,0 +1,6 @@
+// expect: linear_not_consumed
+namespace compile_fail
+
+pub fn case(s: v8.Scope<v8.InContext>, o: v8.Local<v8.Object>) needs { v8.Sys } {
+    let _ = o.unwrap(s, 1)
+}

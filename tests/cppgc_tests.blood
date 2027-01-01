@@ -1,0 +1,264 @@
+// Ported from rusty_v8's tests/test_cppgc.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+extern service CppgcFunctions {
+    @c_symbol("bv8_test_gc_wrap")
+    fn wrap() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_gc_unwrap")
+    fn unwrap() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_gc_cell_wrap")
+    fn cell_wrap() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_gc_cell_unwrap")
+    fn cell_unwrap() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_gc_empty")
+    fn empty() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_gc_drop")
+    fn drop() -> std.ffi.CFn<fn(u64) -> ()>
+}
+
+const GC_TAG: u16 = 1
+
+@c_fn("bv8_test_gc_empty")
+pub fn cppgc_test_empty(_info: v8.FunctionCallbackInfo) {}
+
+@c_fn("bv8_test_gc_drop")
+pub fn cppgc_test_drop(data: u64) { counter_add(data) }
+
+/// An object that a garbage-collected object can be behind.
+priv fn api_object(s: v8.Scope<v8.InContext>) -> v8.Local<v8.Object> needs { v8.Sys, CppgcFunctions } {
+    let template = v8.FunctionTemplate.instance_template(v8.FunctionTemplate.new(s, CppgcFunctions.empty()), s)
+    let .Some(object) = v8.ObjectTemplate.new_instance(template, s) else { assert false }
+    object
+}
+
+@c_fn("bv8_test_gc_wrap")
+pub fn cppgc_test_wrap(info: v8.FunctionCallbackInfo) needs { v8.Sys, CppgcFunctions } {
+    {
+        v8.callback_scope(info) { s, args, rv =>
+            let .Some(drops) = v8.External.try_from(args.data()) else { assert false }
+            let object = api_object(s)
+            assert object.is_api_wrapper()
+            let p = v8.make_garbage_collected(s, .{
+                name: "Eyecatcher", tag: GC_TAG, data: v8.External.value(drops), drop: .Some(CppgcFunctions.drop()), references: 1,
+            })
+            p.set_reference(s, 0, .Some(args.get(0)))
+            object.wrap(s, p)
+            v8.Persistent.release(move p)
+            rv.set(object)
+        }
+    }
+}
+
+@c_fn("bv8_test_gc_unwrap")
+pub fn cppgc_test_unwrap(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { s, args, rv =>
+        let .Some(object) = v8.Object.try_from(args.get(0)) else { assert false }
+        let .Some(p) = object.unwrap(s, GC_TAG) else { assert false }
+        let value = p.get_reference(s, 0)
+        v8.Persistent.release(move p)
+        let .Some(value) = value else { assert false }
+        rv.set(value)
+    }
+}
+
+priv fn run_cppgc(s: v8.Scope<v8.InContext>, code: str) needs { v8.Sys } {
+    assert eval(s, code) is .Some(_)
+}
+
+// rusty_v8 also runs this with an object of 16-byte alignment. Our objects have no fields of their own.
+test "cppgc_object_wrap8" {
+    provide { v8.Sys, CppgcFunctions } {
+        let drops = counter_new()
+        with_gc { s =>
+            let data = v8.External.new(s, drops)
+            let .Some(wrap) = v8.Function.with_options(s, CppgcFunctions.wrap(), .{ data: .Some(data.to_value()) }) else { assert false }
+            let .Some(unwrap) = v8.Function.new(s, CppgcFunctions.unwrap()) else { assert false }
+            set_global(s, "wrap", wrap)
+            set_global(s, "unwrap", unwrap)
+            s.nested { s => run_cppgc(s, "{ const x = {}; const y = unwrap(wrap(x)); if (x !== y) throw new Error('mismatch'); } globalThis.wrapped = wrap(wrap({})); 0") }
+            assert counter_get(drops) == 0
+            assert std.text.from_utf8_lossy(s.take_heap_snapshot()).contains("Eyecatcher")
+            s.request_garbage_collection_for_testing()
+            assert counter_get(drops) == 1
+            s.nested { s => run_cppgc(s, "globalThis.wrapped = undefined") }
+            s.request_garbage_collection_for_testing()
+            assert counter_get(drops) == 3
+        }
+    }
+}
+
+@c_fn("bv8_test_gc_cell_wrap")
+pub fn cppgc_test_cell_wrap(info: v8.FunctionCallbackInfo) needs { v8.Sys, CppgcFunctions } {
+    {
+        v8.callback_scope(info) { s, args, rv =>
+            let object = api_object(s)
+            let .Some(number) = args.get(0).uint32_value(s) else { assert false }
+            let p = v8.make_garbage_collected(s, .{ name: "GcCellWrap", tag: GC_TAG, data: number.to_u64(), members: 1 })
+            match v8.Object.try_from(args.get(1)) {
+                .Some(other) => {
+                    let .Some(q) = other.unwrap(s, GC_TAG) else { assert false }
+                    p.set_member(0, q)
+                    v8.Persistent.release(move q)
+                }
+                .None => {}
+            }
+            object.wrap(s, p)
+            v8.Persistent.release(move p)
+            rv.set(object)
+        }
+    }
+}
+
+@c_fn("bv8_test_gc_cell_unwrap")
+pub fn cppgc_test_cell_unwrap(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { s, args, rv =>
+        let .Some(object) = v8.Object.try_from(args.get(0)) else { assert false }
+        let .Some(p) = object.unwrap(s, GC_TAG) else { assert false }
+        match p.get_member(0) {
+            .Some(other) => {
+                rv.set_uint32(other.data().to_u32())
+                v8.Persistent.release(move other)
+            }
+            .None => {}
+        }
+        v8.Persistent.release(move p)
+    }
+}
+
+test "cppgc_cell" {
+    provide { v8.Sys, CppgcFunctions } {
+        with_gc { s =>
+            let .Some(wrap) = v8.Function.new(s, CppgcFunctions.cell_wrap()) else { assert false }
+            let .Some(unwrap) = v8.Function.new(s, CppgcFunctions.cell_unwrap()) else { assert false }
+            set_global(s, "wrap", wrap)
+            set_global(s, "unwrap", unwrap)
+            run_cppgc(s, "globalThis.b = (() => { const a = wrap(123); return wrap(456, a); })(); 0")
+            s.request_garbage_collection_for_testing()
+            assert is_true(s, "unwrap(b) === 123")
+            assert std.text.from_utf8_lossy(s.take_heap_snapshot()).contains("GcCellWrap")
+        }
+    }
+}
+
+// Ours.
+
+priv fn counted<C>(s: v8.Scope<C>, drops: u64) -> v8.Persistent needs { v8.Sys, CppgcFunctions } {
+    v8.make_garbage_collected(s, .{ name: "Counted", tag: GC_TAG, data: drops, drop: .Some(CppgcFunctions.drop()), members: 1, weak_members: 1 })
+}
+
+test "cppgc_members" {
+    provide { v8.Sys, CppgcFunctions } {
+        let drops = counter_new()
+        with_gc { s =>
+            let p = counted(s, drops)
+            let strong = counted(s, drops)
+            let weak = counted(s, drops)
+            p.set_member(0, strong)
+            p.set_weak_member(0, weak)
+            let same = p.get_weak_member(0)
+            let .Some(same) = same else { assert false }
+            assert same.is_same(weak)
+            assert !same.is_same(strong)
+            v8.Persistent.release(move same)
+            v8.Persistent.release(move strong)
+            v8.Persistent.release(move weak)
+            s.request_garbage_collection_for_testing()
+            assert counter_get(drops) == 1
+            match p.get_weak_member(0) {
+                .Some(x) => { v8.Persistent.release(move x); assert false }
+                .None => {}
+            }
+            p.clear_member(0)
+            s.request_garbage_collection_for_testing()
+            assert counter_get(drops) == 2
+            v8.Persistent.release(move p)
+            s.request_garbage_collection_for_testing()
+            assert counter_get(drops) == 3
+        }
+    }
+}
+
+test "cppgc_weak_persistent" {
+    provide { v8.Sys, CppgcFunctions } {
+        let drops = counter_new()
+        with_gc { s =>
+            let p = counted(s, drops)
+            let w = p.downgrade()
+            let q = p.share()
+            v8.Persistent.release(move p)
+            s.request_garbage_collection_for_testing()
+            let .Some(again) = w.upgrade() else { assert false }
+            assert again.is_same(q) && again.tag() == GC_TAG && again.data() == drops
+            v8.Persistent.release(move again)
+            v8.Persistent.release(move q)
+            s.request_garbage_collection_for_testing()
+            assert counter_get(drops) == 1
+            match w.upgrade() {
+                .Some(x) => { v8.Persistent.release(move x); assert false }
+                .None => {}
+            }
+            v8.WeakPersistent.release(move w)
+        }
+    }
+}
+
+test "cppgc_cycle_with_javascript" {
+    provide { v8.Sys, CppgcFunctions } {
+        let drops = counter_new()
+        with_gc { s =>
+            s.nested { s =>
+                let object = api_object(s)
+                let p = v8.make_garbage_collected(s, .{ name: "Cycle", tag: GC_TAG, data: drops, drop: .Some(CppgcFunctions.drop()), references: 1 })
+                object.wrap(s, p)
+                p.set_reference(s, 0, .Some(object.to_value()))
+                v8.Persistent.release(move p)
+            }
+            s.request_garbage_collection_for_testing()
+            assert counter_get(drops) == 1
+        }
+    }
+}
+
+test "cppgc_wrong_tag" {
+    provide { v8.Sys, CppgcFunctions } {
+        with_context { s =>
+            let object = api_object(s)
+            let p = v8.make_garbage_collected(s, .{ name: "Tagged", tag: 7 })
+            object.wrap(s, p)
+            v8.Persistent.release(move p)
+            for tag in [GC_TAG, 7] {
+                let found = match object.unwrap(s, tag) {
+                    .Some(x) => { v8.Persistent.release(move x); true }
+                    .None => false
+                }
+                assert found == (tag == 7)
+            }
+            assert !v8.Object.new(s).is_api_wrapper()
+            match api_object(s).unwrap(s, 7) {
+                .Some(x) => { v8.Persistent.release(move x); assert false }
+                .None => {}
+            }
+        }
+    }
+}
+
+test "cppgc_release_after_dispose" {
+    provide { v8.Sys, CppgcFunctions } {
+        let drops = counter_new()
+        let isolate = v8.Isolate.new(.{})
+        let p = isolate.scope { s => counted(s, drops) }
+        let w = p.downgrade()
+        assert p.is_alive()
+        v8.Isolate.dispose(move isolate)
+        assert counter_get(drops) == 1
+        assert !p.is_alive()
+        v8.Persistent.release(move p)
+        v8.WeakPersistent.release(move w)
+    }
+}

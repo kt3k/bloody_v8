@@ -1,0 +1,223 @@
+/// Fast API calls: optimized JavaScript calls a Blood function directly.
+///
+/// A fast function gets plain numbers instead of handles, so a call costs a few nanoseconds. V8 uses it
+/// only in optimized code and if the arguments have the right types. Otherwise it calls the normal
+/// callback, so both must do the same.
+namespace v8
+
+/// A `Number` or `BigInt` that stands for a 64-bit integer.
+@derive(Copy, Eq, Show)
+pub enum Int64Representation { Number, BigInt }
+
+/// How V8 converts the integer arguments of a fast function.
+@derive(Copy, Eq, Show)
+pub struct TypeFlags {
+    /// Like `[EnforceRange]` in Web IDL: if the value is out of range, V8 calls the normal callback.
+    enforce_range: bool = false
+    /// Like `[Clamp]` in Web IDL.
+    clamp: bool = false
+    /// Like `unrestricted` left out in Web IDL: NaN and infinity make V8 call the normal callback.
+    is_restricted: bool = false
+}
+
+/// A one-byte string that V8 lends to a fast function. Use it only until the function returns.
+@derive(Copy)
+@repr(transparent)
+pub struct FastOneByteString { priv raw: u64 }
+
+/// The value of an `External`, for a fast function. A result of 0 is `null` in JavaScript.
+@derive(Copy, Eq, Show)
+@repr(transparent)
+pub struct FastPointer { address: u64 }
+
+/// What V8 lends to a fast function that has it as its last parameter.
+@derive(Copy)
+@repr(transparent)
+pub struct FastApiCallbackOptions { priv raw: u64 }
+
+/// The types that a fast function can have as parameters.
+pub trait FastArgument { fn type_code() -> u8 }
+
+/// The types that a fast function can return.
+pub trait FastResult { fn result_code() -> u8 }
+
+impl v8.FastArgument for bool { fn type_code() -> u8 { 1 } }
+impl v8.FastArgument for i32 { fn type_code() -> u8 { 3 } }
+impl v8.FastArgument for u32 { fn type_code() -> u8 { 4 } }
+impl v8.FastArgument for i64 { fn type_code() -> u8 { 5 } }
+impl v8.FastArgument for u64 { fn type_code() -> u8 { 6 } }
+impl v8.FastArgument for f32 { fn type_code() -> u8 { 7 } }
+impl v8.FastArgument for f64 { fn type_code() -> u8 { 8 } }
+impl v8.FastArgument for v8.FastPointer { fn type_code() -> u8 { 9 } }
+impl v8.FastArgument for v8.Raw { fn type_code() -> u8 { 10 } }
+impl v8.FastArgument for v8.FastOneByteString { fn type_code() -> u8 { 11 } }
+impl v8.FastArgument for v8.FastApiCallbackOptions { fn type_code() -> u8 { 255 } }
+
+impl v8.FastResult for () { fn result_code() -> u8 { 0 } }
+impl v8.FastResult for bool { fn result_code() -> u8 { 1 } }
+impl v8.FastResult for i32 { fn result_code() -> u8 { 3 } }
+impl v8.FastResult for u32 { fn result_code() -> u8 { 4 } }
+impl v8.FastResult for i64 { fn result_code() -> u8 { 5 } }
+impl v8.FastResult for u64 { fn result_code() -> u8 { 6 } }
+impl v8.FastResult for f32 { fn result_code() -> u8 { 7 } }
+impl v8.FastResult for f64 { fn result_code() -> u8 { 8 } }
+impl v8.FastResult for v8.FastPointer { fn result_code() -> u8 { 9 } }
+
+/// A fast function and its type, which V8 needs to call it.
+///
+/// The number in the name of each constructor is the number of parameters after the receiver. The
+/// receiver is always a `v8.Raw`.
+///
+/// ```blood
+/// @c_fn("app_fast_add")
+/// pub fn fast_add(receiver: v8.Raw, a: u32, b: u32) -> u32 { a +% b }
+///
+/// extern service App {
+///     @c_symbol("app_fast_add")
+///     fn fast_add() -> std.ffi.CFn<fn(v8.Raw, u32, u32) -> u32>
+/// }
+///
+/// let f = v8.CFunction.new2(App.fast_add())
+/// ```
+pub struct CFunction { priv address: u64, priv types: Vec<u8>, priv int64: v8.Int64Representation }
+
+priv fn fast_function(address: u64, result: u8, arguments: [u8]) -> v8.CFunction {
+    assert address != 0
+    let receiver: u8 = 10
+    let types: Vec<u8> = [result, 0, receiver, 0]
+    for code in arguments {
+        types.push(code)
+        types.push(0)
+    }
+    v8.CFunction { address, types, int64: .Number }
+}
+
+pub fn CFunction.new0<R: v8.FastResult>(f: std.ffi.CFn<fn(v8.Raw) -> R>) -> v8.CFunction {
+    fast_function(f.raw(), R.result_code(), [])
+}
+
+pub fn CFunction.new1<A: v8.FastArgument, R: v8.FastResult>(f: std.ffi.CFn<fn(v8.Raw, A) -> R>) -> v8.CFunction {
+    fast_function(f.raw(), R.result_code(), [A.type_code()])
+}
+
+pub fn CFunction.new2<A: v8.FastArgument, B: v8.FastArgument, R: v8.FastResult>(f: std.ffi.CFn<fn(v8.Raw, A, B) -> R>) -> v8.CFunction {
+    fast_function(f.raw(), R.result_code(), [A.type_code(), B.type_code()])
+}
+
+pub fn CFunction.new3<A: v8.FastArgument, B: v8.FastArgument, C: v8.FastArgument, R: v8.FastResult>(f: std.ffi.CFn<fn(v8.Raw, A, B, C) -> R>) -> v8.CFunction {
+    fast_function(f.raw(), R.result_code(), [A.type_code(), B.type_code(), C.type_code()])
+}
+
+pub fn CFunction.new4<A: v8.FastArgument, B: v8.FastArgument, C: v8.FastArgument, D: v8.FastArgument, R: v8.FastResult>(f: std.ffi.CFn<fn(v8.Raw, A, B, C, D) -> R>) -> v8.CFunction {
+    fast_function(f.raw(), R.result_code(), [A.type_code(), B.type_code(), C.type_code(), D.type_code()])
+}
+
+pub fn CFunction.new5<A: v8.FastArgument, B: v8.FastArgument, C: v8.FastArgument, D: v8.FastArgument, E: v8.FastArgument, R: v8.FastResult>(f: std.ffi.CFn<fn(v8.Raw, A, B, C, D, E) -> R>) -> v8.CFunction {
+    fast_function(f.raw(), R.result_code(), [A.type_code(), B.type_code(), C.type_code(), D.type_code(), E.type_code()])
+}
+
+pub fn CFunction.new6<A: v8.FastArgument, B: v8.FastArgument, C: v8.FastArgument, D: v8.FastArgument, E: v8.FastArgument, F: v8.FastArgument, R: v8.FastResult>(f: std.ffi.CFn<fn(v8.Raw, A, B, C, D, E, F) -> R>) -> v8.CFunction {
+    fast_function(f.raw(), R.result_code(), [A.type_code(), B.type_code(), C.type_code(), D.type_code(), E.type_code(), F.type_code()])
+}
+
+pub fn CFunction.new7<A: v8.FastArgument, B: v8.FastArgument, C: v8.FastArgument, D: v8.FastArgument, E: v8.FastArgument, F: v8.FastArgument, G: v8.FastArgument, R: v8.FastResult>(f: std.ffi.CFn<fn(v8.Raw, A, B, C, D, E, F, G) -> R>) -> v8.CFunction {
+    fast_function(f.raw(), R.result_code(), [A.type_code(), B.type_code(), C.type_code(), D.type_code(), E.type_code(), F.type_code(), G.type_code()])
+}
+
+pub fn CFunction.new8<A: v8.FastArgument, B: v8.FastArgument, C: v8.FastArgument, D: v8.FastArgument, E: v8.FastArgument, F: v8.FastArgument, G: v8.FastArgument, H: v8.FastArgument, R: v8.FastResult>(f: std.ffi.CFn<fn(v8.Raw, A, B, C, D, E, F, G, H) -> R>) -> v8.CFunction {
+    fast_function(f.raw(), R.result_code(), [A.type_code(), B.type_code(), C.type_code(), D.type_code(), E.type_code(), F.type_code(), G.type_code(), H.type_code()])
+}
+
+/// Whether JavaScript passes and gets 64-bit integers as `Number`, which is the default, or `BigInt`.
+/// A `Number` can lose precision.
+pub fn CFunction.with_int64_representation(move f: v8.CFunction, representation: v8.Int64Representation) -> v8.CFunction {
+    v8.CFunction { address: f.address, types: f.types.clone(), int64: representation }
+}
+
+/// Sets how V8 converts the argument at `index`, which does not count the receiver.
+pub fn CFunction.with_flags(move f: v8.CFunction, index: u64, flags: v8.TypeFlags) -> v8.CFunction {
+    let types = f.types.clone()
+    let at = 2 * index + 5
+    assert at < types.len()
+    types[at] = (if flags.enforce_range { 2 } else { 0 }) + (if flags.clamp { 4 } else { 0 }) + (if flags.is_restricted { 8 } else { 0 })
+    v8.CFunction { address: f.address, types, int64: f.int64 }
+}
+
+/// Like `FunctionTemplate.with_options`, and optimized code calls one of `overloads` instead of
+/// `callback`. The overloads must differ in their number of parameters.
+///
+/// `FunctionOptions.constructor_behavior` has no effect: such a function throws if it is called with
+/// `new`.
+pub fn FunctionTemplate.build_fast<C>(
+    s: v8.Scope<C>,
+    callback: std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>,
+    options: v8.FunctionOptions,
+    overloads: [v8.CFunction],
+) -> v8.Local<v8.FunctionTemplate> needs { v8.Sys } {
+    wrap(s, v8.Sys.bv8_function_template_new_fast(s.isolate, callback, raw_option(options.data), raw_option(options.signature), options.length, side_effect_code(options.side_effect_type), overloads_address(overloads), overloads.len()))
+}
+
+priv fn overloads_address(overloads: [v8.CFunction]) -> u64 needs { v8.Sys } {
+    let pairs: Vec<u64> = []
+    for f in overloads {
+        pairs.push(f.address)
+        pairs.push(v8.Sys.bv8_fast_type_info(f.types, f.int64 == .BigInt))
+    }
+    v8.Sys.bv8_fast_overloads(pairs)
+}
+
+/// What a snapshot needs for a template that was made with `overloads`, besides the references for its
+/// callback and data.
+pub fn ExternalReference.fast_overloads(overloads: [v8.CFunction]) -> Vec<v8.ExternalReference> needs { v8.Sys } {
+    let first = overloads_address(overloads)
+    let references: Vec<v8.ExternalReference> = []
+    for i in 0..overloads.len() {
+        references.push(.{ address: first + 16 * i })
+    }
+    references
+}
+
+/// Opens a scope in a fast function that needs more than plain numbers.
+///
+/// ```blood
+/// @c_fn("app_fast_length")
+/// pub fn fast_length(receiver: v8.Raw, array: v8.Raw) -> u32 needs { v8.Sys } {
+///     v8.fast_callback_scope { s =>
+///         match v8.Array.try_from(s.fast_value(array)) {
+///             .Some(array) => v8.Array.length(array)
+///             .None => 0
+///         }
+///     }
+/// }
+/// ```
+pub fn fast_callback_scope<R>(body: (mut v8.Scope<v8.InContext>) -> R) -> R needs { v8.Sys } {
+    let isolate = v8.Sys.bv8_isolate_current()
+    let anchor = v8.Anchor { marker: 0 }
+    callback_body(isolate, v8.Sys.isolate_get_current_context(isolate), anchor, body)
+}
+
+/// The handle for a `v8.Raw` parameter of the fast function that is running.
+pub fn Scope.fast_value(s: v8.Scope<v8.InContext>, parameter: v8.Raw) -> v8.Local<v8.Value> {
+    wrap(s, parameter)
+}
+
+/// `FunctionOptions.data`.
+pub fn Scope.fast_data(s: v8.Scope<v8.InContext>, options: v8.FastApiCallbackOptions) -> v8.Local<v8.Value> needs { v8.Sys } {
+    wrap(s, v8.Sys.bv8_fast_options_data(options))
+}
+
+/// The number of characters, which is also the number of bytes.
+pub fn FastOneByteString.length(t: v8.FastOneByteString) -> u64 needs { v8.Sys } {
+    v8.Sys.bv8_fast_string_length(t)
+}
+
+/// Copies the characters in Latin-1, one byte each. Returns how many it copied.
+pub fn FastOneByteString.read(t: v8.FastOneByteString, mut out: [u8]) -> u64 needs { v8.Sys } {
+    v8.Sys.bv8_fast_string_read(t, mut out)
+}
+
+pub fn FastOneByteString.to_vec(t: v8.FastOneByteString) -> Vec<u8> needs { v8.Sys } {
+    let out = Vec.zeroed_u8(t.length())
+    let _ = t.read(mut out)
+    out
+}

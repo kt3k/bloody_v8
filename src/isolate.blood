@@ -10,8 +10,21 @@ pub linear struct Isolate { priv ptr: v8.IsolatePtr }
 pub struct CreateParams {
     /// Initial heap size in bytes. Applies only if `max_heap_bytes` is not 0.
     initial_heap_bytes: u64 = 0
-    /// Heap limit in bytes, or 0 for V8's default.
+    /// Heap limit in bytes. This and the limits below are V8's defaults if they are 0.
     max_heap_bytes: u64 = 0
+    /// Derives the defaults from the memory of the machine.
+    physical_memory_bytes: u64 = 0
+    /// The limit of the address space. Applies only if `physical_memory_bytes` is not 0.
+    virtual_memory_limit_bytes: u64 = 0
+    /// These take precedence over the limits above.
+    max_old_generation_bytes: u64 = 0
+    max_young_generation_bytes: u64 = 0
+    initial_old_generation_bytes: u64 = 0
+    initial_young_generation_bytes: u64 = 0
+    /// How much address space to reserve for generated code.
+    code_range_bytes: u64 = 0
+    /// Whether `Atomics.wait` may block the thread. If not, it throws.
+    allow_atomics_wait: bool = true
     /// Starts from a snapshot instead of V8's own.
     snapshot_blob: Option<v8.StartupData> = .None
     /// The callbacks and `External` values in the snapshot.
@@ -51,12 +64,18 @@ pub fn Isolate.new(params: v8.CreateParams) -> v8.Isolate needs { v8.Sys } {
 
 priv fn make_isolate(params: v8.CreateParams, snapshot_creator: bool) -> v8.Isolate needs { v8.Sys } {
     let references = [r.address for r in params.external_references]
+    let limits = [
+        params.initial_heap_bytes, params.max_heap_bytes, params.physical_memory_bytes, params.virtual_memory_limit_bytes,
+        params.max_old_generation_bytes, params.max_young_generation_bytes, params.initial_old_generation_bytes,
+        params.initial_young_generation_bytes, params.code_range_bytes,
+    ]
+    let wait = params.allow_atomics_wait
     let ptr = match params.snapshot_blob {
         .Some(blob) => {
             assert blob.is_valid()
-            v8.Sys.bv8_isolate_new(params.initial_heap_bytes, params.max_heap_bytes, snapshot_creator, blob.bytes, references)
+            v8.Sys.bv8_isolate_new(limits, wait, snapshot_creator, blob.bytes, references)
         }
-        .None => v8.Sys.bv8_isolate_new(params.initial_heap_bytes, params.max_heap_bytes, snapshot_creator, [], references)
+        .None => v8.Sys.bv8_isolate_new(limits, wait, snapshot_creator, [], references)
     }
     v8.Isolate { ptr }
 }

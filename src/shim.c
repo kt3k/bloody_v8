@@ -1,18 +1,8 @@
 /* Adapters for the parts of rusty_v8's C ABI that Blood cannot call directly: objects that need a
  * stable address, structs whose size Blood should not know, and raw memory access. */
-#include <limits.h>
-#include <pthread.h>
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
+#include "shim.h"
 
-typedef struct Isolate Isolate;
-typedef struct Platform Platform;
 typedef struct TryCatch TryCatch;
-/* Any `v8::Local<T>`, as the pointer that rusty_v8 passes. */
-typedef const void *Handle;
 
 const char *v8__V8__GetVersion(void);
 void v8__V8__SetFlagsFromString(const char *flags, size_t length);
@@ -25,6 +15,12 @@ void *v8__ArrayBuffer__Allocator__NewDefaultAllocator(void);
 size_t v8__Isolate__CreateParams__SIZEOF(void);
 void v8__Isolate__CreateParams__CONSTRUCT(void *);
 void v8__ResourceConstraints__ConfigureDefaultsFromHeapSize(void *, size_t initial, size_t max);
+void v8__ResourceConstraints__ConfigureDefaults(void *, uint64_t physical, uint64_t virtual);
+void v8__ResourceConstraints__set_max_old_generation_size_in_bytes(void *, size_t);
+void v8__ResourceConstraints__set_max_young_generation_size_in_bytes(void *, size_t);
+void v8__ResourceConstraints__set_initial_old_generation_size_in_bytes(void *, size_t);
+void v8__ResourceConstraints__set_initial_young_generation_size_in_bytes(void *, size_t);
+void v8__ResourceConstraints__set_code_range_size_in_bytes(void *, size_t);
 Isolate *v8__Isolate__New(const void *params);
 void v8__Isolate__Dispose(Isolate *);
 uint32_t v8__Isolate__GetNumberOfDataSlots(Isolate *);
@@ -44,10 +40,6 @@ Handle v8__ScriptCompiler__CompileModule(Isolate *, void *source, int options, i
 void *v8__ArrayBuffer__Data(Handle);
 size_t v8__ArrayBuffer__ByteLength(Handle);
 
-/* A `std::shared_ptr`. Its reference count is atomic. */
-typedef struct {
-  void *pointers[2];
-} SharedPtr;
 typedef struct BackingStore BackingStore;
 
 SharedPtr std__shared_ptr__v8__ArrayBuffer__Allocator__CONVERT__std__unique_ptr(void *);
@@ -77,13 +69,13 @@ bool v8__BackingStore__IsResizableByUserJavaScript(const BackingStore *);
 
 /* --- Bytes -------------------------------------------------------------------------------- */
 
-/* A copy of bytes whose length Blood cannot know in advance. `bv8_bytes_take` frees it. */
-typedef struct {
-  size_t length;
-  uint8_t data[];
-} Bytes;
+void *allocate(size_t size) {
+  void *memory = calloc(1, size);
+  if (!memory) abort();
+  return memory;
+}
 
-static Bytes *bytes_new(const void *data, size_t length) {
+Bytes *bytes_new(const void *data, size_t length) {
   Bytes *self = malloc(sizeof(Bytes) + length);
   if (!self) abort();
   self->length = length;
@@ -105,6 +97,8 @@ static pthread_once_t init_once = PTHREAD_ONCE_INIT;
 static pthread_mutex_t init_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool initialized;
 static Platform *platform;
+
+Platform *current_platform(void) { return platform; }
 
 static void initialize(void) {
   pthread_mutex_lock(&init_lock);
@@ -137,45 +131,20 @@ size_t bv8_version(char *out, size_t capacity) {
 
 /* --- Isolate ------------------------------------------------------------------------------ */
 
-/* What must act when its isolate goes away. Nodes form a circular list with the `Annex` as head. */
-typedef struct Node {
-  struct Node *previous, *next;
-} Node;
+void node_init(Node *node) { node->previous = node->next = node; }
 
-static void node_init(Node *node) { node->previous = node->next = node; }
-
-static void node_link(Node *head, Node *node) {
+void node_link(Node *head, Node *node) {
   node->previous = head;
   node->next = head->next;
   head->next->previous = node;
   head->next = node;
 }
 
-static void node_unlink(Node *node) {
+void node_unlink(Node *node) {
   node->previous->next = node->next;
   node->next->previous = node->previous;
   node_init(node);
 }
-
-/* `v8::StartupData`. */
-typedef struct {
-  const char *data;
-  int raw_size;
-} StartupData;
-typedef struct SnapshotCreator SnapshotCreator;
-typedef void (*PromiseRejectCallback)(Handle promise, int event, Handle value);
-
-/* Outlives its isolate for as long as a handle refers to it, so that releasing a handle after the
- * isolate is gone is harmless. An isolate and its handles stay on one thread. */
-typedef struct {
-  Isolate *isolate; /* NULL once disposed. */
-  size_t handles;   /* Globals, weak handles and Wasm streams. */
-  Node weaks, streams;
-  PromiseRejectCallback on_promise_reject;
-  SnapshotCreator *creator; /* NULL unless this isolate makes a snapshot. */
-  StartupData blob;         /* Owns `data`. */
-  uint64_t *external_references;
-} Annex;
 
 static void annex_free(Annex *annex) {
   free((void *)annex->blob.data);
@@ -183,7 +152,7 @@ static void annex_free(Annex *annex) {
   free(annex);
 }
 
-static void annex_release(Annex *annex) {
+void annex_release(Annex *annex) {
   if (--annex->handles == 0 && !annex->isolate) annex_free(annex);
 }
 
@@ -204,7 +173,7 @@ typedef struct {
   void *cpp_heap;
 } CreateParams;
 
-static Annex *annex_of(Isolate *isolate) { return v8__Isolate__GetData(isolate, 0); }
+Annex *annex_of(Isolate *isolate) { return v8__Isolate__GetData(isolate, 0); }
 
 void v8__SnapshotCreator__CONSTRUCT(SnapshotCreator *, const void *params);
 void v8__SnapshotCreator__DESTRUCT(SnapshotCreator *);
@@ -235,7 +204,34 @@ bool bv8_startup_data_can_be_rehashed(const uint8_t *blob, size_t length) {
   return has_header(length) && v8__StartupData__CanBeRehashed(&data);
 }
 
-Isolate *bv8_isolate_new(size_t initial_heap, size_t max_heap, bool snapshot_creator,
+/* The indexes of `limits`. A limit of zero means V8's default. */
+enum {
+  INITIAL_HEAP, MAX_HEAP, PHYSICAL_MEMORY, VIRTUAL_MEMORY, MAX_OLD, MAX_YOUNG, INITIAL_OLD,
+  INITIAL_YOUNG, CODE_RANGE, LIMIT_COUNT
+};
+
+static void set_limits(void *constraints, const uint64_t *limits) {
+  if (limits[PHYSICAL_MEMORY]) {
+    v8__ResourceConstraints__ConfigureDefaults(constraints, limits[PHYSICAL_MEMORY],
+                                               limits[VIRTUAL_MEMORY]);
+  }
+  if (limits[MAX_HEAP]) {
+    v8__ResourceConstraints__ConfigureDefaultsFromHeapSize(constraints, limits[INITIAL_HEAP],
+                                                          limits[MAX_HEAP]);
+  }
+  static void (*const setters[])(void *, size_t) = {
+      [MAX_OLD] = v8__ResourceConstraints__set_max_old_generation_size_in_bytes,
+      [MAX_YOUNG] = v8__ResourceConstraints__set_max_young_generation_size_in_bytes,
+      [INITIAL_OLD] = v8__ResourceConstraints__set_initial_old_generation_size_in_bytes,
+      [INITIAL_YOUNG] = v8__ResourceConstraints__set_initial_young_generation_size_in_bytes,
+      [CODE_RANGE] = v8__ResourceConstraints__set_code_range_size_in_bytes,
+  };
+  for (int i = MAX_OLD; i < LIMIT_COUNT; i++) {
+    if (limits[i]) setters[i](constraints, limits[i]);
+  }
+}
+
+Isolate *bv8_isolate_new(const uint64_t *limits, bool allow_atomics_wait, bool snapshot_creator,
                          const uint8_t *blob, size_t length, const uint64_t *references,
                          size_t elements_len) {
   bv8_initialize();
@@ -245,10 +241,8 @@ Isolate *bv8_isolate_new(size_t initial_heap, size_t max_heap, bool snapshot_cre
   node_init(&annex->streams);
   CreateParams params;
   v8__Isolate__CreateParams__CONSTRUCT(&params);
-  if (max_heap > 0) {
-    v8__ResourceConstraints__ConfigureDefaultsFromHeapSize(params.constraints, initial_heap,
-                                                          max_heap);
-  }
+  set_limits(params.constraints, limits);
+  params.allow_atomics_wait = allow_atomics_wait;
   if (length > 0) {
     char *copy = malloc(length);
     if (!copy) abort();
@@ -279,6 +273,7 @@ Isolate *bv8_isolate_new(size_t initial_heap, size_t max_heap, bool snapshot_cre
   }
   std__shared_ptr__v8__ArrayBuffer__Allocator__reset(&params.array_buffer_allocator_shared);
   annex->isolate = isolate;
+  annex->remote = remote_new(isolate);
   v8__Isolate__SetData(isolate, 0, annex);
   return isolate;
 }
@@ -297,6 +292,8 @@ static void weaks_finalize(Annex *);
 static Bytes *isolate_end(Isolate *isolate, bool make_blob, bool keep_function_code) {
   Annex *annex = annex_of(isolate);
   Bytes *bytes = NULL;
+  remote_close(annex->remote);
+  annex->remote = NULL;
   streams_reset(annex);
   if (annex->creator) {
     v8__Isolate__Enter(isolate); /* The destructor exits it. */
@@ -340,15 +337,6 @@ size_t bv8_snapshot_add_isolate_data(Isolate *isolate, Handle data) {
 size_t bv8_snapshot_add_context_data(Isolate *isolate, Handle context, Handle data) {
   return v8__SnapshotCreator__AddData_to_context(annex_of(isolate)->creator, context, data);
 }
-
-/* The addresses of callbacks, for the table of external references. */
-typedef void (*FunctionCallback)(const void *info);
-typedef void (*AccessorNameGetterCallback)(Handle key, const void *info);
-typedef void (*RustAccessorNameSetterCallback)(Handle key, Handle value, const void *info);
-
-uint64_t bv8_address_of_function(FunctionCallback callback) { return (uintptr_t)callback; }
-uint64_t bv8_address_of_getter(AccessorNameGetterCallback callback) { return (uintptr_t)callback; }
-uint64_t bv8_address_of_setter(RustAccessorNameSetterCallback callback) { return (uintptr_t)callback; }
 
 /* `v8::PromiseRejectMessage`. */
 typedef struct {

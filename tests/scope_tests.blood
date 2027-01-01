@@ -189,18 +189,6 @@ test "throw_exception" {
     }
 }
 
-// Only that the setting is accepted: the callback near the limit is not bound yet.
-test "heap_limits" {
-    provide { v8.Sys } {
-        let isolate = v8.Isolate.new(.{ max_heap_bytes: 10 * 1024 * 1024 })
-        defer v8.Isolate.dispose(move isolate)
-        isolate.scope { s =>
-            let context = v8.Context.new(s)
-            s.enter(context) { s => assert eval(s, "[1, 2, 3].length") is .Some(_) }
-        }
-    }
-}
-
 test "get_version" {
     provide { v8.Sys } {
         assert v8.get_version() == "15.8.62.23-rusty"

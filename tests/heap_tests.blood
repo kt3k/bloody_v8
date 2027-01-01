@@ -1,0 +1,306 @@
+// Ported from rusty_v8's tests/test_api.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+extern service HeapCallbacks {
+    @c_symbol("bv8_test_heap_limit")
+    fn heap_limit() -> std.ffi.CFn<fn(u64, u64, u64) -> u64>
+
+    @c_symbol("bv8_test_heap_limit_terminate")
+    fn heap_limit_terminate() -> std.ffi.CFn<fn(u64, u64, u64) -> u64>
+
+    @c_symbol("bv8_test_gc_callback")
+    fn gc_callback() -> std.ffi.CFn<fn(v8.IsolatePtr, i32, i32, u64) -> ()>
+
+    @c_symbol("bv8_test_interrupt")
+    fn interrupt() -> std.ffi.CFn<fn(v8.IsolatePtr, u64) -> ()>
+
+    @c_symbol("bv8_test_snapshot_chunk")
+    fn snapshot_chunk() -> std.ffi.CFn<fn(u64, [u8]) -> bool>
+}
+
+@c_fn("bv8_test_heap_limit")
+pub fn heap_test_limit(data: u64, current: u64, _initial: u64) -> u64 {
+    counter_add(data)
+    current * 2 // Avoid V8 OOM.
+}
+
+/// Allocates JavaScript arrays until V8 calls the callback.
+priv fn fill_heap(mut s: v8.Scope<v8.InContext>, counter: u64) needs { v8.Sys } {
+    let code = "'hello 🦕 world'.repeat(10).split('🦕').map((s) => s.repeat(100).split('o'))"
+    for _ in 0..1_000_000 {
+        assert eval(s, code) is .Some(_) // The handles in `s` keep the arrays.
+        if counter_get(counter) > 0 { break }
+    }
+}
+
+test "heap_limits" {
+    provide { v8.Sys, HeapCallbacks } {
+        let counter = counter_new()
+        let isolate = v8.Isolate.new(.{ max_heap_bytes: 10 * 1024 * 1024 })
+        defer v8.Isolate.dispose(move isolate)
+        isolate.scope { s =>
+            s.add_near_heap_limit_callback(HeapCallbacks.heap_limit(), counter)
+            s.enter(v8.Context.new(s)) { s => fill_heap(mut s, counter) }
+        }
+        assert counter_get(counter) == 1
+    }
+}
+
+test "resource_constraints_near_heap_limit" {
+    provide { v8.Sys, HeapCallbacks } {
+        let counter = counter_new()
+        let isolate = v8.Isolate.new(.{ max_old_generation_bytes: 8 * 1024 * 1024 })
+        defer v8.Isolate.dispose(move isolate)
+        isolate.scope { s =>
+            s.add_near_heap_limit_callback(HeapCallbacks.heap_limit(), counter)
+            s.enter(v8.Context.new(s)) { s => fill_heap(mut s, counter) }
+            s.remove_near_heap_limit_callback(HeapCallbacks.heap_limit(), 0)
+        }
+        assert counter_get(counter) == 1
+    }
+}
+
+test "heap_statistics" {
+    provide { v8.Sys, HeapCallbacks } {
+        let isolate = v8.Isolate.new(.{ max_heap_bytes: 10 * 1024 * 1024 })
+        defer v8.Isolate.dispose(move isolate)
+        isolate.scope { s =>
+            let h = s.get_heap_statistics()
+            assert h.used_heap_size > 0
+            assert h.total_heap_size >= h.used_heap_size
+            assert h.heap_size_limit >= h.total_heap_size
+            assert h.malloced_memory > 0
+            assert h.peak_malloced_memory > 0
+            assert h.used_global_handles_size == 0
+            assert h.total_global_handles_size == 0
+            assert h.number_of_native_contexts == 0
+            s.enter(v8.Context.new(s)) { s =>
+                let .Some(value) = eval(s, "") else { assert false }
+                let global = v8.Global.new(s, value)
+                let h = s.get_heap_statistics()
+                assert h.used_global_handles_size != 0
+                assert h.total_global_handles_size != 0
+                assert h.number_of_native_contexts != 0
+                assert h.total_allocated_bytes > 0
+                v8.Global.reset(move global)
+            }
+        }
+    }
+}
+
+test "heap_code_statistics" {
+    provide { v8.Sys, HeapCallbacks } {
+        with_isolate { s =>
+            let .Some(before) = s.get_heap_code_and_metadata_statistics() else { assert false }
+            assert before.external_script_source_size == 0
+            assert before.cpu_profiler_metadata_size == 0
+            s.enter(v8.Context.new(s)) { s => assert eval(s, "function foo() { return 1 + 2; } foo();") is .Some(_) }
+            let .Some(after) = s.get_heap_code_and_metadata_statistics() else { assert false }
+            assert after.bytecode_and_metadata_size > 0
+            assert after.code_and_metadata_size >= before.code_and_metadata_size
+        }
+    }
+}
+
+test "set_idle" {
+    provide { v8.Sys, HeapCallbacks } {
+        with_context { s =>
+            s.set_idle(true)
+            s.set_idle(false)
+            assert is_true(s, "1 + 1 === 2")
+        }
+    }
+}
+
+const MAKE_EYECATCHERS: str = "{
+    class Eyecatcher {}
+    const eyecatchers = globalThis.eyecatchers = [];
+    for (let i = 0; i < 1e4; i++) eyecatchers.push(new Eyecatcher);
+}"
+
+test "take_heap_snapshot" {
+    provide { v8.Sys, HeapCallbacks } {
+        with_context { s =>
+            assert eval(s, MAKE_EYECATCHERS) is .Some(_)
+            assert std.text.from_utf8_lossy(s.take_heap_snapshot()).contains("Eyecatcher")
+        }
+    }
+}
+
+@c_fn("bv8_test_gc_callback")
+pub fn heap_test_gc(_isolate: v8.IsolatePtr, kind: i32, _flags: i32, data: u64) {
+    assert v8.GCType.from_code(kind).mark_sweep_compact
+    counter_add(data)
+}
+
+test "gc_callbacks" {
+    provide { v8.Sys, HeapCallbacks } {
+        let prologue = counter_new()
+        let epilogue = counter_new()
+        with_gc { s =>
+            let callback = HeapCallbacks.gc_callback()
+            s.add_gc_prologue_callback(callback, prologue, v8.GCType.all())
+            s.add_gc_epilogue_callback(callback, epilogue, v8.GCType.all())
+            s.request_garbage_collection_for_testing()
+            assert counter_get(prologue) == 1
+            assert counter_get(epilogue) == 1
+            s.remove_gc_prologue_callback(callback, prologue)
+            s.remove_gc_epilogue_callback(callback, epilogue)
+            s.request_garbage_collection_for_testing()
+            assert counter_get(prologue) == 1
+            assert counter_get(epilogue) == 1
+        }
+    }
+}
+
+@c_fn("bv8_test_interrupt")
+pub fn heap_test_interrupt(isolate: v8.IsolatePtr, data: u64) needs { v8.Sys } {
+    v8.interrupt_scope(isolate) { s => assert v8.String.length(v8.String.new(s, "hello")) == 5 }
+    counter_add(data)
+}
+
+test "request_interrupt_small_scripts" {
+    provide { v8.Sys, HeapCallbacks } {
+        let counter = counter_new()
+        with_context { s =>
+            let handle = s.thread_safe_handle()
+            assert handle.request_interrupt(HeapCallbacks.interrupt(), counter)
+            assert eval(s, "(function(x){return x;})(1);") is .Some(_)
+            v8.IsolateHandle.release(move handle)
+            assert counter_get(counter) == 1
+        }
+    }
+}
+
+test "allow_atomics_wait" {
+    provide { v8.Sys, HeapCallbacks } {
+        for allow in [false, true, false] {
+            let isolate = v8.Isolate.new(.{ allow_atomics_wait: allow })
+            defer v8.Isolate.dispose(move isolate)
+            isolate.scope { s =>
+                s.enter(v8.Context.new(s)) { s =>
+                    let result = s.try_catch { s, _tc =>
+                        eval(s, "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1)") is .Some(_)
+                    }
+                    assert result == allow
+                }
+            }
+        }
+    }
+}
+
+// Ours.
+
+/// Stops the script that fills the heap. The data is an `IsolateHandle` in a box.
+@c_fn("bv8_test_heap_limit_terminate")
+pub fn heap_test_limit_terminate(data: u64, current: u64, _initial: u64) -> u64 needs { v8.Sys } {
+    let stopped = std.hot.try_with_box<v8.IsolateHandle, bool>(data, |h: v8.IsolateHandle| -> bool { h.terminate_execution() })
+    assert stopped == .Some(true)
+    current * 2
+}
+
+priv fn handle_box(move handle: v8.IsolateHandle) -> u64 needs { v8.Sys } {
+    match std.hot.try_box_new(move handle) {
+        .Ok(data) => data
+        .Err(handle) => {
+            v8.IsolateHandle.release(move handle)
+            assert false
+        }
+    }
+}
+
+test "near_heap_limit_terminates" {
+    provide { v8.Sys, HeapCallbacks } {
+        let isolate = v8.Isolate.new(.{ max_heap_bytes: 20 * 1024 * 1024 })
+        isolate.scope { s =>
+            let data = handle_box(s.thread_safe_handle())
+            s.add_near_heap_limit_callback(HeapCallbacks.heap_limit_terminate(), data)
+            s.enter(v8.Context.new(s)) { s =>
+                s.try_catch { s, tc =>
+                    assert eval(s, "const a = []; function f(i) { const b = []; for (let j = 0; j < 100; j++) b.push(j + 0.5); return b; } for (let i = 0; i < 1e6; i++) a.push(f(i));") is .None
+                    assert tc.has_terminated()
+                }
+            }
+            let .Some(handle) = std.hot.try_box_into_inner<v8.IsolateHandle>(data) else { assert false }
+            v8.IsolateHandle.release(move handle)
+        }
+        v8.Isolate.dispose(move isolate)
+    }
+}
+
+test "isolate_handle_outlives_isolate" {
+    provide { v8.Sys, HeapCallbacks } {
+        let isolate = v8.Isolate.new(.{})
+        let handle = isolate.scope { s => s.thread_safe_handle() }
+        let other = handle.share()
+        assert handle.terminate_execution()
+        assert !other.is_execution_terminating() // No JavaScript is running.
+        assert other.cancel_terminate_execution()
+        v8.Isolate.dispose(move isolate)
+        assert !handle.terminate_execution()
+        assert !other.is_execution_terminating()
+        v8.IsolateHandle.release(move handle)
+        v8.IsolateHandle.release(move other)
+    }
+}
+
+@c_fn("bv8_test_snapshot_chunk")
+pub fn heap_test_chunk(data: u64, chunk: [u8]) -> bool {
+    assert chunk.len() > 0
+    counter_add(data)
+    counter_get(data) < 3
+}
+
+test "stream_heap_snapshot" {
+    provide { v8.Sys, HeapCallbacks } {
+        let counter = counter_new()
+        with_context { s => s.stream_heap_snapshot(HeapCallbacks.snapshot_chunk(), counter) }
+        assert counter_get(counter) == 3
+    }
+}
+
+test "heap_spaces" {
+    provide { v8.Sys, HeapCallbacks } {
+        with_isolate { s =>
+            let n = s.number_of_heap_spaces()
+            assert n > 1
+            let names = [x.space_name for i in 0..n if s.get_heap_space_statistics(i) is .Some(x)]
+            assert names.len() == n
+            assert names.contains("old_space")
+            assert s.get_heap_space_statistics(n) is .None
+        }
+    }
+}
+
+test "external_memory" {
+    provide { v8.Sys, HeapCallbacks } {
+        with_isolate { s =>
+            let before = s.adjust_amount_of_external_allocated_memory(0)
+            assert s.adjust_amount_of_external_allocated_memory(1 << 20) == before + (1 << 20)
+            assert s.adjust_amount_of_external_allocated_memory(-(1 << 20)) == before
+        }
+    }
+}
+
+test "heap_limits_from_system_memory" {
+    provide { v8.Sys, HeapCallbacks } {
+        let limits: Vec<u64> = []
+        let sizes: [u64; 2] = [512 << 20, 4096 << 20]
+        for memory in sizes {
+            let isolate = v8.Isolate.new(.{ physical_memory_bytes: memory })
+            isolate.scope { s => limits.push(s.get_heap_statistics().heap_size_limit) }
+            v8.Isolate.dispose(move isolate)
+        }
+        assert limits[0] < limits[1]
+    }
+}
+
+test "date_time_configuration_change_notification" {
+    provide { v8.Sys, HeapCallbacks } {
+        with_context { s =>
+            s.date_time_configuration_change_notification(.Redetect)
+            assert is_true(s, "typeof new Date().getTimezoneOffset() === 'number'")
+        }
+    }
+}

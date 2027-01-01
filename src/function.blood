@@ -10,6 +10,20 @@ pub struct FunctionOptions {
     length: i32 = 0
     /// Whether JavaScript can call the function with `new`.
     constructor_behavior: v8.ConstructorBehavior = .Allow
+    /// Whether the debugger may call the function when it evaluates without side effects.
+    side_effect_type: v8.SideEffectType = .HasSideEffect
+    /// Only for a `FunctionTemplate`: which receivers the function accepts. Others make it throw a
+    /// `TypeError`.
+    signature: Option<v8.Local<v8.Signature>> = .None
+}
+
+/// What a call can change.
+@derive(Copy, Eq, Show)
+pub enum SideEffectType {
+    HasSideEffect
+    HasNoSideEffect
+    /// Changes nothing but the receiver.
+    HasSideEffectToReceiver
 }
 
 /// What `new` does with a function.
@@ -26,7 +40,7 @@ pub fn Function.with_options(
     callback: std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>,
     options: v8.FunctionOptions,
 ) -> Option<v8.Local<v8.Function>> needs { v8.Sys } {
-    wrap_option(s, v8.Sys.function_new(here(s), callback, raw_option(options.data), options.length, behavior_code(options.constructor_behavior), 0))
+    wrap_option(s, v8.Sys.function_new(here(s), callback, raw_option(options.data), options.length, behavior_code(options.constructor_behavior), side_effect_code(options.side_effect_type)))
 }
 
 /// Calls the function with `recv` as `this`. `.None` means that it threw an exception.
@@ -64,7 +78,7 @@ pub fn FunctionTemplate.with_options<C>(
     callback: std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>,
     options: v8.FunctionOptions,
 ) -> v8.Local<v8.FunctionTemplate> needs { v8.Sys } {
-    wrap(s, v8.Sys.function_template_new(s.isolate, callback, raw_option(options.data), .None, options.length, behavior_code(options.constructor_behavior), 0, .None, 0))
+    wrap(s, v8.Sys.function_template_new(s.isolate, callback, raw_option(options.data), raw_option(options.signature), options.length, behavior_code(options.constructor_behavior), side_effect_code(options.side_effect_type), .None, 0))
 }
 
 /// The function for the context of this scope. The same context always gets the same function.
@@ -138,4 +152,18 @@ priv fn behavior_code(behavior: v8.ConstructorBehavior) -> i32 {
         .Throw => 0
         .Allow => 1
     }
+}
+
+priv fn side_effect_code(effect: v8.SideEffectType) -> i32 {
+    match effect {
+        .HasSideEffect => 0
+        .HasNoSideEffect => 1
+        .HasSideEffectToReceiver => 2
+    }
+}
+
+/// Accepts the objects that a function from `template` makes, and those of templates that inherit from
+/// it. Use it as `FunctionOptions.signature`.
+pub fn Signature.new<C>(s: v8.Scope<C>, template: v8.Local<v8.FunctionTemplate>) -> v8.Local<v8.Signature> needs { v8.Sys } {
+    wrap(s, v8.Sys.signature_new(s.isolate, template.raw))
 }
