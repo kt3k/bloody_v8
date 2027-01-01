@@ -12,7 +12,7 @@ You need Blood 0.0.28 and a C compiler that Blood can use. The package is named
 `v8`, unlike the repository:
 
 ```sh
-blood pkg add github:kt3k/bloody_v8@v158.0.0 --name=v8 --allow-ffi
+blood pkg add github:kt3k/bloody_v8@v158.1.0 --name=v8 --allow-ffi
 ```
 
 The first build downloads V8 as a static library and checks its SHA-256. You do not need to build
