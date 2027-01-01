@@ -126,6 +126,56 @@ pub fn Scope.try_catch<C, R: ?Discard>(
     body(mut inner, mut tc)?
 }
 
+/// What happens when something runs JavaScript although it may not.
+@derive(Copy, Eq, Show)
+pub enum OnFailure {
+    CrashOnFailure
+    ThrowOnFailure
+    /// Write a crash dump, and go on.
+    DumpOnFailure
+}
+
+/// Storage for the scopes below.
+@repr(C)
+pub struct ExecutionScopeBuffer { priv a: u64, priv b: u64 }
+
+/// Runs `body`, which may not run JavaScript.
+pub fn Scope.disallow_javascript_execution<C, R: ?Discard>(
+    mut s: v8.Scope<C>,
+    on_failure: v8.OnFailure,
+    body: (mut v8.Scope<C>) -> R fails E,
+) -> R needs { v8.Sys } fails E {
+    let code = match on_failure {
+        .CrashOnFailure => 0
+        .ThrowOnFailure => 1
+        .DumpOnFailure => 2
+    }
+    s.open = s.open + 1
+    defer s.open = s.open - 1
+    let buffer = v8.ExecutionScopeBuffer { a: 0, b: 0 }
+    v8.Sys.bv8_execution_scope_construct(mut buffer, s.isolate, false, code)
+    defer v8.Sys.bv8_execution_scope_destruct(mut buffer, false)
+    let inner = v8.Scope<C> { isolate: s.isolate, context: s.context, anchor: s.anchor, open: 0 }
+    defer Scope.end(move inner)
+    body(mut inner)?
+}
+
+/// Runs `body`, which may run JavaScript even where V8 or `Scope.disallow_javascript_execution` do not
+/// allow it. For example, V8 does not allow it while it reads a host object.
+pub fn Scope.allow_javascript_execution<C, R: ?Discard>(
+    mut s: v8.Scope<C>,
+    body: (mut v8.Scope<C>) -> R fails E,
+) -> R needs { v8.Sys } fails E {
+    s.open = s.open + 1
+    defer s.open = s.open - 1
+    let buffer = v8.ExecutionScopeBuffer { a: 0, b: 0 }
+    v8.Sys.bv8_execution_scope_construct(mut buffer, s.isolate, true, 0)
+    defer v8.Sys.bv8_execution_scope_destruct(mut buffer, true)
+    let inner = v8.Scope<C> { isolate: s.isolate, context: s.context, anchor: s.anchor, open: 0 }
+    defer Scope.end(move inner)
+    body(mut inner)?
+}
+
 pub fn TryCatch.has_caught(tc: v8.TryCatch) -> bool needs { v8.Sys } {
     v8.Sys.try_catch_has_caught(tc.ptr)
 }
@@ -401,6 +451,26 @@ pub fn resolve_module_scope(
     import_attributes: v8.Raw,
     referrer: v8.Raw,
     body: (mut v8.Scope<v8.InContext>, v8.ModuleRequestArguments, mut v8.Escape<v8.Module>) -> (),
+) -> Option<v8.Raw> needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let request = v8.ModuleRequestArguments {
+        specifier: bind(anchor, specifier)
+        import_attributes: bind(anchor, import_attributes)
+        referrer: bind(anchor, referrer)
+    }
+    escaping_callback(context, anchor) { s, out => body(mut s, request, mut out) }
+}
+
+/// Runs the body of a callback for the source phase of `Module.instantiate_module2`.
+///
+/// Leave the source object in the `Escape`, such as a `WebAssembly.Module`. Or throw an exception and
+/// leave it empty.
+pub fn resolve_source_scope(
+    context: v8.Raw,
+    specifier: v8.Raw,
+    import_attributes: v8.Raw,
+    referrer: v8.Raw,
+    body: (mut v8.Scope<v8.InContext>, v8.ModuleRequestArguments, mut v8.Escape<v8.Object>) -> (),
 ) -> Option<v8.Raw> needs { v8.Sys } {
     let anchor = v8.Anchor { marker: 0 }
     let request = v8.ModuleRequestArguments {

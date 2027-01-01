@@ -18,7 +18,8 @@ Isolate: GetCurrentContext GetEnteredOrMicrotaskContext GetMicrotasksPolicy SetM
   PerformMicrotaskCheckpoint EnqueueMicrotask ThrowException TerminateExecution
   IsExecutionTerminating CancelTerminateExecution Enter Exit LowMemoryNotification
   RequestGarbageCollectionForTesting ClearKeptObjects HasPendingBackgroundTasks
-  GetCurrentHostDefinedOptions GetDataFromSnapshotOnce SetPromiseHook SetPrepareStackTraceCallback
+  SetAllowWasmCodeGenerationCallback SetHostImportModuleWithPhaseDynamicallyCallback
+  SetWasmAsyncResolvePromiseCallback GetCurrentHostDefinedOptions GetDataFromSnapshotOnce SetPromiseHook SetPrepareStackTraceCallback
   SetHostInitializeImportMetaObjectCallback SetHostImportModuleDynamicallyCallback
   GetHeapStatistics NumberOfHeapSpaces AdjustAmountOfExternalAllocatedMemory SetIdle
   DateTimeConfigurationChangeNotification AddMessageListener SetCaptureStackTraceForUncaughtExceptions SetWasmStreamingCallback
@@ -28,13 +29,14 @@ Global: New
 Data: EQ IsBigInt IsBoolean IsContext IsFixedArray IsFunctionTemplate IsModule IsModuleRequest IsName
   IsNumber IsObjectTemplate IsPrimitive IsPrivate IsString IsSymbol IsValue
 Value: IsUndefined IsNull IsNullOrUndefined IsTrue IsFalse IsSymbol IsFunction IsArray IsObject
-  IsBigInt IsBoolean IsNumber IsString IsInt32 IsUint32 IsDate IsNumberObject IsNativeError IsRegExp
+  IsBigInt IsBoolean IsNumber IsString IsInt32 IsUint32 IsDate IsNumberObject IsBigIntObject IsBooleanObject
+  IsStringObject IsSymbolObject IsName IsNativeError IsRegExp
   IsAsyncFunction IsGeneratorFunction IsPromise IsMap IsSet IsWeakMap IsWeakSet IsWeakRef IsWasmNull
   IsExternal IsArrayBuffer IsSharedArrayBuffer IsArrayBufferView IsTypedArray IsDataView IsProxy
   IsUint8Array IsUint8ClampedArray IsInt8Array IsUint16Array IsInt16Array IsUint32Array IsInt32Array
   IsFloat16Array IsFloat32Array IsFloat64Array IsBigUint64Array IsBigInt64Array
   IsModuleNamespaceObject IsWasmModuleObject IsWasmMemoryObject IsArgumentsObject IsMapIterator
-  IsSetIterator IsGeneratorObject StrictEquals SameValue ToString ToDetailString ToNumber ToInteger ToObject
+  IsSetIterator IsGeneratorObject StrictEquals SameValue ToString ToDetailString ToNumber ToInteger ToObject ToBigInt ToBoolean
   InstanceOf NumberValue IntegerValue Uint32Value Int32Value BooleanValue TypeOf GetHash
 Boolean: New Value
 FixedArray: Length Get
@@ -71,7 +73,9 @@ JSON: Parse Stringify
 Promise: State HasHandler MarkAsHandled Result Catch Then Then2
 Promise__Resolver: New GetPromise Resolve Reject
 Proxy: New GetHandler GetTarget IsRevoked Revoke
-Context: GetNumberOfEmbedderDataFields FromSnapshot GetDataFromSnapshotOnce GetEmbedderData SetEmbedderData New Enter Exit Global GetSecurityToken SetSecurityToken UseDefaultSecurityToken
+Context: GetNumberOfEmbedderDataFields FromSnapshot GetDataFromSnapshotOnce GetEmbedderData SetEmbedderData Enter Exit Global GetSecurityToken SetSecurityToken UseDefaultSecurityToken
+  GetExtrasBindingObject SetPromiseHooks AllowCodeGenerationFromStrings DetachGlobal
+  SetContinuationPreservedEmbedderData GetContinuationPreservedEmbedderData
 Function: New Call NewInstance GetName SetName GetScriptLineNumber GetScriptColumnNumber ScriptId
 FunctionCallbackInfo: GetIsolate Data NewTarget This Get Length IsConstructCall GetReturnValue
 PropertyCallbackInfo: GetIsolate Data Holder GetReturnValue ShouldThrowOnError
@@ -88,8 +92,9 @@ StackTrace: CurrentStackTrace GetFrameCount GetFrame
 StackFrame: GetLineNumber GetColumn GetScriptId GetScriptName GetFunctionName IsEval IsConstructor
   GetScriptNameOrSourceURL GetScriptSource GetScriptSourceMappingURL IsWasm IsUserJavaScript
 Script: GetUnboundScript ScriptId Run
-UnboundScript: BindToCurrentContext ScriptId
-Module: GetStatus GetException GetModuleRequests SourceOffsetToLocation GetModuleNamespace
+UnboundScript: BindToCurrentContext ScriptId GetSourceMappingURL GetSourceURL
+UnboundModuleScript: GetSourceMappingURL GetSourceURL
+Module: GetStatus GetException GetModuleRequests SourceOffsetToLocation GetModuleNamespace GetModuleNamespace2 EvaluateForImportDefer
   GetIdentityHash ScriptId Evaluate IsGraphAsync IsSourceTextModule IsSyntheticModule
   CreateSyntheticModule SetSyntheticModuleExport HasTopLevelAwait GetUnboundModuleScript
 ScriptCompiler: CachedDataVersionTag
@@ -99,7 +104,7 @@ ArrayBuffer: New__with_byte_length ByteLength Detach IsDetachable WasDetached Ma
 SharedArrayBuffer: New__with_byte_length ByteLength
 DataView: New New__with_shared_buffer
 TypedArray: Length
-ArrayBufferView: Buffer ByteLength ByteOffset CopyContents
+ArrayBufferView: HasBuffer Buffer ByteLength ByteOffset CopyContents
 Uint8Array: New New__with_shared_buffer
 Uint8ClampedArray: New New__with_shared_buffer
 Int8Array: New New__with_shared_buffer
@@ -126,12 +131,13 @@ TYPED_ARRAYS = [
     "Int32Array", "Float16Array", "Float32Array", "Float64Array", "BigUint64Array", "BigInt64Array",
 ]
 FREE = ["Null", "Undefined"]
-C_FILES = ["shim.c", "serializer.c", "fast_api.c", "cppgc.c", "heap.c", "inspector.c", "strings.c", "platform.c"]
+C_FILES = ["shim.c", "serializer.c", "fast_api.c", "cppgc.c", "heap.c", "inspector.c", "strings.c", "platform.c", "context.c"]
 
 # Pointer parameters that may be NULL, besides those named `*_or_null`.
 NULLABLE = {
-    ("Context__New", "templ"), ("Context__New", "global_object"),
-    ("Context__New", "microtask_queue"), ("ObjectTemplate__New", "templ"),
+    ("Context__SetPromiseHooks", "init_hook"), ("Context__SetPromiseHooks", "before_hook"),
+    ("Context__SetPromiseHooks", "after_hook"), ("Context__SetPromiseHooks", "resolve_hook"),
+    ("ObjectTemplate__New", "templ"),
     ("FunctionTemplate__New", "c_functions"), ("Symbol__New", "description"),
     ("Private__New", "name"), ("Private__ForApi", "name"), ("ArrayBuffer__Detach", "key"),
     ("String__WriteUtf8_v2", "processed_characters_return"),
@@ -172,6 +178,7 @@ ENUMS = {
     "Isolate::TimeZoneDetection",
 }
 STRUCTS = {
+    "ExecutionScope": "ExecutionScopeBuffer",
     "HandleScope": "HandleScopeBuffer", "HeapStatistics": "HeapStatistics", "ReturnValue<Value>": "ReturnSlot", "Location": "Location",
     "Maybe<bool>": "MaybeBool", "Maybe<double>": "MaybeF64", "Maybe<int64_t>": "MaybeI64",
     "Maybe<uint32_t>": "MaybeU32", "Maybe<int32_t>": "MaybeI32",
@@ -185,7 +192,7 @@ HANDLES = {
     "WasmStream": "WasmStreamPtr", "CompiledWasmModule": "CompiledWasmModulePtr",
     "WasmModuleCompilation": "WasmModuleCompilationPtr", "SharedTable": "SharedTablePtr",
     "Serializer": "SerializerPtr", "Deserializer": "DeserializerPtr",
-    "Platform": "PlatformPtr", "Task": "TaskPtr",
+    "QueueRoot": "QueueRootPtr", "Platform": "PlatformPtr", "Task": "TaskPtr",
     "Inspector": "InspectorPtr", "Session": "SessionPtr", "Remote": "RemotePtr", "Persistent": "PersistentPtr", "WeakPersistent": "WeakPersistentPtr",
     "FastOneByteString": "FastOneByteString", "FastApiCallbackOptions": "FastApiCallbackOptions",
     "ValueSerializer": "ValueSerializerPtr", "ValueDeserializer": "ValueDeserializerPtr",
@@ -205,6 +212,11 @@ CALLBACKS = {
     "HostInitializeImportMetaObjectCallback": "std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw) -> ()>",
     "HostImportModuleDynamicallyCallback":
         "std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>",
+    "HostImportModuleWithPhaseDynamicallyCallback":
+        "std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw, i32, v8.Raw) -> Option<v8.Raw>>",
+    "AllowWasmCodeGenerationCallback": "std.ffi.CFn<fn(v8.Raw, v8.Raw) -> bool>",
+    "WasmAsyncResolvePromiseCallback":
+        "std.ffi.CFn<fn(v8.IsolatePtr, v8.Raw, v8.Raw, v8.Raw, i32) -> ()>",
     "MessageCallback": "std.ffi.CFn<fn(v8.Raw, v8.Raw) -> ()>",
     "WasmStreamingCallback": "std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>",
     "WasmResolutionCallback": "std.ffi.CFn<fn(u64, Option<v8.Raw>, Option<v8.Raw>) -> ()>",

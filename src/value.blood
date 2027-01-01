@@ -82,6 +82,27 @@ pub fn Local.is_number_object<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.
     v8.Sys.value_is_number_object(l.raw)
 }
 
+pub fn Local.is_big_int_object<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_big_int_object(l.raw)
+}
+
+pub fn Local.is_boolean_object<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_boolean_object(l.raw)
+}
+
+pub fn Local.is_string_object<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_string_object(l.raw)
+}
+
+pub fn Local.is_symbol_object<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_symbol_object(l.raw)
+}
+
+/// Whether the value is a string or a symbol.
+pub fn Local.is_name<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
+    v8.Sys.value_is_name(l.raw)
+}
+
 pub fn Local.is_native_error<T: v8.IsValue>(l: v8.Local<T>) -> bool needs { v8.Sys } {
     v8.Sys.value_is_native_error(l.raw)
 }
@@ -327,4 +348,58 @@ pub fn Local.type_of<T: v8.IsValue, C>(l: v8.Local<T>, s: v8.Scope<C>) -> v8.Loc
 /// A hash that is equal for values that are `strict_equals`.
 pub fn Local.get_hash<T: v8.IsValue>(l: v8.Local<T>) -> u32 needs { v8.Sys } {
     v8.Sys.value_get_hash(l.raw)
+}
+
+/// A short name of the type of the value, for messages.
+pub fn Local.type_repr<T: v8.IsValue>(l: v8.Local<T>) -> str needs { v8.Sys } {
+    if l.is_module_namespace_object() { return "Module" }
+    if l.is_wasm_module_object() { return "WASM module" }
+    if l.is_wasm_memory_object() { return "WASM memory object" }
+    if l.is_proxy() { return "Proxy" }
+    if l.is_shared_array_buffer() { return "SharedArrayBuffer" }
+    if l.is_data_view() { return "DataView" }
+    if l.is_big_uint64_array() { return "BigUint64Array" }
+    if l.is_big_int64_array() { return "BigInt64Array" }
+    if l.is_float64_array() { return "Float64Array" }
+    if l.is_float32_array() { return "Float32Array" }
+    if l.is_int32_array() { return "Int32Array" }
+    if l.is_uint32_array() { return "Uint32Array" }
+    if l.is_int16_array() { return "Int16Array" }
+    if l.is_uint16_array() { return "Uint16Array" }
+    if l.is_int8_array() { return "Int8Array" }
+    if l.is_uint8_clamped_array() { return "Uint8ClampedArray" }
+    if l.is_uint8_array() { return "Uint8Array" }
+    if l.is_typed_array() { return "TypedArray" }
+    if l.is_array_buffer_view() { return "ArrayBufferView" }
+    if l.is_array_buffer() { return "ArrayBuffer" }
+    if l.is_weak_set() { return "WeakSet" }
+    if l.is_weak_map() { return "WeakMap" }
+    if l.is_set_iterator() { return "Set Iterator" }
+    if l.is_map_iterator() { return "Map Iterator" }
+    if l.is_set() { return "Set" }
+    if l.is_map() { return "Map" }
+    if l.is_promise() { return "Promise" }
+    if l.is_generator_function() { return "Generator function" }
+    if l.is_async_function() { return "Async function" }
+    if l.is_reg_exp() { return "RegExp" }
+    if l.is_date() { return "Date" }
+    if l.is_number() { return "Number" }
+    if l.is_boolean() { return "Boolean" }
+    if l.is_big_int() { return "bigint" }
+    if l.is_array() { return "array" }
+    if l.is_function() { return "function" }
+    if l.is_symbol() { return "symbol" }
+    if l.is_string() { return "string" }
+    if l.is_null() { return "null" }
+    if l.is_undefined() { return "undefined" }
+    "unknown"
+}
+
+/// Converts to a `bigint`. Throws for numbers and some strings.
+pub fn Local.to_big_int<T: v8.IsValue>(l: v8.Local<T>, s: v8.Scope<v8.InContext>) -> Option<v8.Local<v8.BigInt>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.value_to_big_int(l.raw, here(s)))
+}
+
+pub fn Local.to_boolean<T: v8.IsValue, C>(l: v8.Local<T>, s: v8.Scope<C>) -> v8.Local<v8.Boolean> needs { v8.Sys } {
+    wrap(s, v8.Sys.value_to_boolean(l.raw, s.isolate))
 }

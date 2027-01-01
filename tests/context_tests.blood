@@ -1,0 +1,613 @@
+// Ported from rusty_v8's tests/test_api.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+extern service ContextCallbacks {
+    @c_symbol("bv8_test_context_count")
+    fn count_call() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_resolve_source")
+    fn resolve_source() -> std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>
+
+    @c_symbol("bv8_test_resolve_nothing")
+    fn resolve_nothing() -> std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>
+
+    @c_symbol("bv8_test_import_source")
+    fn import_source() -> std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw, i32, v8.Raw) -> Option<v8.Raw>>
+
+    @c_symbol("bv8_test_read_host_object_with_js")
+    fn read_host_object_with_js() -> std.ffi.CFn<fn(v8.DeserializerPtr, u64) -> Option<v8.Raw>>
+
+    @c_symbol("bv8_test_write_nothing")
+    fn write_nothing() -> std.ffi.CFn<fn(v8.SerializerPtr, v8.Raw, u64) -> i32>
+
+    @c_symbol("bv8_test_every_object")
+    fn every_object() -> std.ffi.CFn<fn(v8.SerializerPtr, v8.Raw, u64) -> i32>
+
+    @c_symbol("bv8_test_allow_wasm")
+    fn allow_wasm() -> std.ffi.CFn<fn(v8.Raw, v8.Raw) -> bool>
+
+    @c_symbol("bv8_test_wasm_resolve")
+    fn wasm_resolve() -> std.ffi.CFn<fn(v8.IsolatePtr, v8.Raw, v8.Raw, v8.Raw, i32) -> ()>
+
+    @c_symbol("bv8_test_raw_deleter")
+    fn raw_deleter() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+
+    @c_symbol("bv8_test_raw_destructor")
+    fn raw_destructor() -> std.ffi.CFn<fn(u64, u64) -> ()>
+}
+
+test "context_get_extras_binding_object" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_context { s =>
+            assert v8.Context.get_extras_binding_object(s.get_current_context(), s).is_object()
+        }
+    }
+}
+
+priv fn hook(s: v8.Scope<v8.InContext>, code: str) -> Option<v8.Local<v8.Function>> needs { v8.Sys } {
+    let .Some(value) = eval(s, code) else { assert false }
+    v8.Function.try_from(value)
+}
+
+priv fn init_hook(s: v8.Scope<v8.InContext>) -> Option<v8.Local<v8.Function>> needs { v8.Sys } {
+    hook(s, "globalThis.promises = new Set(); (promise) => { promises.add(promise) }")
+}
+
+priv fn before_hook(s: v8.Scope<v8.InContext>) -> Option<v8.Local<v8.Function>> needs { v8.Sys } {
+    hook(s, "globalThis.promiseStack = []; (promise) => { promiseStack.push(promise) }")
+}
+
+test "context_promise_hooks" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_context { s =>
+            let after = hook(s, "(promise) => { if (promiseStack.pop() !== promise) throw new Error('unexpected promise') }")
+            let resolve = hook(s, "(promise) => { promises.delete(promise) }")
+            s.set_promise_hooks(init_hook(s), before_hook(s), after, resolve)
+            let value = eval(s, "
+                function expect(expected, actual = promises.size) {
+                    if (actual !== expected) throw 'expected ' + expected + ', actual ' + actual;
+                }
+                expect(0);
+                var p = new Promise(resolve => {
+                    expect(1);
+                    resolve();
+                    expect(0);
+                });
+                expect(0);
+                new Promise(() => { });
+                expect(1);
+                expect(0, promiseStack.length);
+                p.then(() => {
+                    expect(1, promiseStack.length);
+                });
+                promises.values().next().value
+            ").get()?
+            let promise = v8.Promise.try_from(value).get()?
+            assert !v8.Promise.has_handler(promise)
+            assert v8.Promise.state(promise) == .Pending
+            s.perform_microtask_checkpoint()
+            assert is_true(s, "promiseStack.length === 0")
+        }?
+    }
+}
+
+test "context_promise_hooks_partial" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_context { s =>
+            s.set_promise_hooks(init_hook(s), before_hook(s), .None, .None)
+            let value = eval(s, "
+                function expect(expected, actual = promises.size) {
+                    if (actual !== expected) throw 'expected ' + expected + ', actual ' + actual;
+                }
+                expect(0);
+                var p = new Promise(resolve => {
+                    expect(1);
+                    resolve();
+                    expect(1);
+                });
+                expect(1);
+                new Promise(() => { });
+                expect(2);
+                expect(0, promiseStack.length);
+                p.then(() => {
+                    expect(1, promiseStack.length);
+                });
+                promises.values().next().value
+            ").get()?
+            let promise = v8.Promise.try_from(value).get()?
+            assert v8.Promise.has_handler(promise)
+            assert v8.Promise.state(promise) == .Fulfilled
+            s.perform_microtask_checkpoint()
+            assert is_true(s, "promiseStack.length === 1")
+        }?
+    }
+}
+
+test "allow_code_generation_from_strings" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_isolate { s =>
+            let context = v8.Context.new(s)
+            assert v8.Context.is_code_generation_from_strings_allowed(context)
+            s.enter(context) { s => assert is_true(s, "eval('const i = 1; i') === 1") }
+            v8.Context.set_allow_generation_from_strings(context, false)
+            assert !v8.Context.is_code_generation_from_strings_allowed(context)
+            s.enter(context) { s =>
+                s.try_catch { s, tc =>
+                    assert eval(s, "eval('const i = 1; i')") is .None
+                    let .Some(e) = tc.exception(s) else { assert false }
+                    assert e.to_str_lossy(s).contains("Code generation from strings disallowed for this context")
+                }
+            }
+        }
+    }
+}
+
+test "continuation_preserved_embedder_data" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_context { s =>
+            assert s.get_continuation_preserved_embedder_data().is_undefined()
+            s.set_continuation_preserved_embedder_data(v8.String.new(s, "hello"))
+            assert s.get_continuation_preserved_embedder_data().to_str_lossy(s) == "hello"
+            assert eval(s, "b = 2 + 3") is .Some(_)
+            assert s.get_continuation_preserved_embedder_data().to_str_lossy(s) == "hello"
+        }
+    }
+}
+
+test "isolate_data_slots" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_isolate { s =>
+            assert s.get_number_of_data_slots() == 3
+            assert s.get_data(0) == 0
+            s.set_data(0, 12)
+            s.set_data(1, 18446744073709551615)
+            assert s.get_data(0) == 12
+            assert s.get_data(1) == 18446744073709551615
+            assert s.get_data(2) == 0
+        }
+    }
+}
+
+test "aligned pointers in embedder data" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_isolate { s =>
+            let context = v8.Context.new(s)
+            v8.Context.set_aligned_pointer_in_embedder_data(context, 5, 4096)
+            v8.Context.set_aligned_pointer_in_embedder_data(context, 6, 18446744073709551614)
+            assert v8.Context.get_aligned_pointer_from_embedder_data(context, 5) == 4096
+            assert v8.Context.get_aligned_pointer_from_embedder_data(context, 6) == 18446744073709551614
+            assert v8.Context.get_aligned_pointer_from_embedder_data(context, 1000) == 0
+        }
+    }
+}
+
+// --- Imports ---
+
+const WASM: str = "new WebAssembly.Module(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]))"
+
+priv fn the_source(s: v8.Scope<v8.InContext>) -> v8.Local<v8.Object> needs { v8.Sys } {
+    let .Some(value) = eval(s, "globalThis.theSource ??= ${WASM}") else { assert false }
+    let .Some(object) = v8.Object.try_from(value) else { assert false }
+    object
+}
+
+@c_fn("bv8_test_resolve_source")
+pub fn context_test_resolve_source(context: v8.Raw, specifier: v8.Raw, attributes: v8.Raw, referrer: v8.Raw) -> Option<v8.Raw> needs { v8.Sys } {
+    v8.resolve_source_scope(context, specifier, attributes, referrer) { s, request, out =>
+        assert v8.String.to_str_lossy(request.specifier, s) == "z"
+        out.set(the_source(s))
+    }
+}
+
+@c_fn("bv8_test_resolve_nothing")
+pub fn context_test_resolve_nothing(context: v8.Raw, specifier: v8.Raw, attributes: v8.Raw, referrer: v8.Raw) -> Option<v8.Raw> needs { v8.Sys } {
+    v8.resolve_module_scope(context, specifier, attributes, referrer) { _s, _request, _out => assert false }
+}
+
+test "static_source_phase_import" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        assert v8.set_flags_from_string("--js-source-phase-imports")
+        with_context { s =>
+            let module = v8.compile_module(s, v8.String.new(s, "import source mod from 'z'; export default mod;"), v8.String.new(s, "a.js")).get()?
+            assert v8.Module.instantiate_module2(module, s, ContextCallbacks.resolve_nothing(), ContextCallbacks.resolve_source()) == .Some(true)
+            assert v8.Module.evaluate(module, s) is .Some(_)
+            let value = v8.Module.get_module_namespace(module, s).get(s, v8.String.new(s, "default")).get()?
+            assert value.strict_equals(the_source(s))
+
+            // Ours: without the second callback, the import throws.
+            let other = v8.compile_module(s, v8.String.new(s, "import source mod from 'z';"), v8.String.new(s, "b.js")).get()?
+            s.try_catch { s, tc =>
+                assert v8.Module.instantiate_module(other, s, ContextCallbacks.resolve_nothing()) is .None
+                assert tc.exception(s).get()?.to_str_lossy(s).contains("source phase")
+            }?
+        }?
+    }
+}
+
+@c_fn("bv8_test_import_source")
+pub fn context_test_import_source(context: v8.Raw, options: v8.Raw, name: v8.Raw, specifier: v8.Raw, phase: i32, attributes: v8.Raw) -> Option<v8.Raw> needs { v8.Sys } {
+    v8.dynamic_import_with_phase_scope(context, options, name, specifier, phase, attributes) { s, request, phase, out =>
+        let .Some(resolver) = v8.PromiseResolver.new(s) else { assert false }
+        match phase {
+            .Source => {
+                assert v8.String.to_str_lossy(request.specifier, s) == "a"
+                let _ = v8.PromiseResolver.resolve(resolver, s, the_source(s))
+            }
+            .Defer => { let _ = v8.PromiseResolver.resolve(resolver, s, v8.String.new(s, "deferred")) }
+            .Evaluation => assert false
+        }
+        out.set(v8.PromiseResolver.get_promise(resolver, s))
+    }
+}
+
+test "dynamic_source_phase_import" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        assert v8.set_flags_from_string("--js-source-phase-imports --js-defer-import-eval")
+        with_context { s =>
+            s.set_host_import_module_with_phase_dynamically_callback(ContextCallbacks.import_source())
+            let promise = v8.Promise.try_from(eval(s, "import.source('a')").get()?).get()?
+            assert v8.Promise.result(promise, s).strict_equals(the_source(s))
+            let promise = v8.Promise.try_from(eval(s, "import.defer('b')").get()?).get()?
+            assert v8.Promise.result(promise, s).to_str_lossy(s) == "deferred"
+        }?
+    }
+}
+
+// Ours.
+test "deferred namespace" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        assert v8.set_flags_from_string("--js-defer-import-eval")
+        with_context { s =>
+            let module = v8.compile_module(s, v8.String.new(s, "globalThis.ran = true; export const x = 1;"), v8.String.new(s, "a.js")).get()?
+            assert v8.Module.instantiate_module(module, s, ContextCallbacks.resolve_nothing()) == .Some(true)
+            let promise = v8.Promise.try_from(v8.Module.evaluate_for_import_defer(module, s).get()?).get()?
+            s.perform_microtask_checkpoint()
+            assert v8.Promise.state(promise) == .Fulfilled
+            set_global(s, "ns", v8.Module.get_module_namespace_with_phase(module, s, .Defer))
+            assert is_true(s, "typeof ran === 'undefined'")
+            assert is_true(s, "ns.x === 1 && ran")
+        }?
+    }
+}
+
+// --- Source maps ---
+
+priv fn source_map(s: v8.Scope<v8.InContext>, code: str, url: Option<v8.Local<v8.Value>>) -> str needs { v8.Sys } {
+    let name = v8.String.new(s, "http://www.foo.com/foo.js").to_value()
+    let source: v8.Source = .{ source_string: v8.String.new(s, code), origin: .Some(.{ resource_name: name, source_map_url: url }) }
+    let .Some(script) = v8.ScriptCompiler.compile(s, mut source, .EagerCompile) else { assert false }
+    v8.UnboundScript.get_source_mapping_url(v8.Script.get_unbound_script(script, s), s).to_str_lossy(s)
+}
+
+test "get_source_mapping_from_comment" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_context { s => assert source_map(s, "var foo;\n//# sourceMappingURL=foo.js.map", .None) == "foo.js.map" }
+    }
+}
+
+test "origin_source_map_overrides_source_mapping_url_comment" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_context { s =>
+            let url = v8.String.new(s, "http://override/foo.js.map").to_value()
+            assert source_map(s, "var foo;\n//# sourceMappingURL=foo.js.map", .Some(url)) == "http://override/foo.js.map"
+        }
+    }
+}
+
+test "ignore_origin_source_map_empty_string" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_context { s =>
+            assert source_map(s, "var foo;\n//# sourceMappingURL=foo.js.map", .Some(v8.String.new(s, "").to_value())) == "foo.js.map"
+        }
+    }
+}
+
+test "no_source_map_comment" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_context { s => assert source_map(s, "var foo;\n", .Some(v8.undefined(s).to_value())) == "undefined" }
+    }
+}
+
+// Ours.
+test "source urls of a module" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_context { s =>
+            let code = "1\n//# sourceURL=x.js\n//# sourceMappingURL=y.map"
+            let module = v8.compile_module(s, v8.String.new(s, code), v8.String.new(s, "a.js")).get()?
+            let script = v8.Module.get_unbound_module_script(module, s)
+            assert v8.UnboundModuleScript.get_source_url(script, s).to_str_lossy(s) == "x.js"
+            assert v8.UnboundModuleScript.get_source_mapping_url(script, s).to_str_lossy(s) == "y.map"
+        }?
+    }
+}
+
+// --- Whether JavaScript may run ---
+
+test "disallow_javascript_execution_scope" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_context { s =>
+            assert is_true(s, "42 === 42")
+            s.try_catch { s, tc =>
+                s.disallow_javascript_execution(.ThrowOnFailure) { s => assert eval(s, "42") is .None }
+                assert tc.has_caught()
+            }
+            assert is_true(s, "42 === 42")
+        }
+    }
+}
+
+test "allow_javascript_execution_scope" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_context { s =>
+            s.disallow_javascript_execution(.CrashOnFailure) { s =>
+                s.allow_javascript_execution { s => assert is_true(s, "42 === 42") }
+            }
+        }
+    }
+}
+
+@c_fn("bv8_test_read_host_object_with_js")
+pub fn context_test_read_host_object(r: v8.DeserializerPtr, data: u64) -> Option<v8.Raw> needs { v8.Sys } {
+    v8.read_host_object_scope(r, data) { s, _r, _data, out =>
+        s.allow_javascript_execution { s =>
+            let .Some(value) = eval(s, "({ made: 'here' })") else { assert false }
+            let .Some(object) = v8.Object.try_from(value) else { assert false }
+            out.set(object)
+        }
+    }
+}
+
+@c_fn("bv8_test_write_nothing")
+pub fn context_test_write_nothing(w: v8.SerializerPtr, object: v8.Raw, data: u64) -> i32 needs { v8.Sys } {
+    v8.write_host_object_scope(w, object, data) { _s, _object, _w, _data => true }
+}
+
+@c_fn("bv8_test_every_object")
+pub fn context_test_every_object(w: v8.SerializerPtr, object: v8.Raw, data: u64) -> i32 needs { v8.Sys } {
+    v8.is_host_object_scope(w, object, data) { _s, _object, _data => true }
+}
+
+test "allow_scope_in_read_host_object" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_context { s =>
+            let w = v8.ValueSerializer.new(s, .{
+                write_host_object: .Some(ContextCallbacks.write_nothing())
+                is_host_object: .Some(ContextCallbacks.every_object())
+            })
+            assert w.write_value(s, v8.Object.new(s)) == .Some(true)
+            let bytes = w.release()
+            let r = v8.ValueDeserializer.new(s, bytes, .{ read_host_object: .Some(ContextCallbacks.read_host_object_with_js()) })
+            let value = r.read_value(s)
+            r.release()
+            let .Some(value) = value else { assert false }
+            set_global(s, "value", value)
+            assert is_true(s, "value.made === 'here'")
+        }
+    }
+}
+
+// --- Microtask queues ---
+
+@c_fn("bv8_test_context_count")
+pub fn context_test_count(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { s, _args, _rv => s.set_data(0, s.get_data(0) + 1) }
+}
+
+priv fn counting(s: v8.Scope<v8.InContext>) -> v8.Local<v8.Function> needs { v8.Sys, ContextCallbacks } {
+    let .Some(f) = v8.Function.new(s, ContextCallbacks.count_call()) else { assert false }
+    f
+}
+
+test "microtask_queue" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_context { s =>
+            let queue = v8.Context.get_microtask_queue(s.get_current_context()).get()?
+            queue.enqueue_microtask(s, counting(s))
+            assert eval(s, "") is .Some(_)
+            assert s.get_data(0) == 1
+        }?
+    }
+}
+
+test "microtask_queue_new" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_isolate { s =>
+            let handle = v8.MicrotaskQueue.new(s, .Explicit)
+            let queue = handle.queue()
+            let context = v8.Context.new(s)
+            v8.Context.set_microtask_queue(context, s, queue)
+            assert v8.Context.get_microtask_queue(context) == .Some(queue)
+            v8.MicrotaskQueueHandle.release(move handle)
+            s.enter(context) { s =>
+                queue.enqueue_microtask(s, counting(s))
+                // The context keeps the queue alive.
+                s.low_memory_notification()
+                assert s.get_data(0) == 0
+                queue.perform_checkpoint(s)
+                assert s.get_data(0) == 1
+                assert !queue.is_running_microtasks(s)
+            }
+        }
+    }
+}
+
+test "context_detach_global_cancels_its_microtasks" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_isolate { s =>
+            let handle = v8.MicrotaskQueue.new(s, .Explicit)
+            let queue = handle.queue()
+            v8.MicrotaskQueueHandle.release(move handle)
+            let detached = v8.Context.new_with_options(s, .{ microtask_queue: .Some(queue) })
+            let active = v8.Context.new_with_options(s, .{ microtask_queue: .Some(queue) })
+            s.enter(detached) { s => queue.enqueue_microtask(s, counting(s)) }
+            s.enter(active) { s =>
+                let f = counting(s)
+                queue.enqueue_microtask(s, f)
+                v8.Context.detach_global(detached)
+                assert v8.Context.get_microtask_queue(detached) is .None
+                queue.perform_checkpoint(s)
+                assert s.get_data(0) == 1
+                queue.enqueue_microtask(s, f)
+                queue.perform_checkpoint(s)
+                assert s.get_data(0) == 2
+            }
+        }
+    }
+}
+
+// Ours.
+test "a microtask queue handle outlives its isolate" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        let isolate = v8.Isolate.new(.{})
+        let handle = isolate.scope { s => v8.MicrotaskQueue.new(s, .Auto) }
+        v8.Isolate.dispose(move isolate)
+        v8.MicrotaskQueueHandle.release(move handle)
+    }
+}
+
+// --- Values ---
+
+// Ours.
+test "objects of primitives and conversions" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_context { s =>
+            assert eval(s, "Object(1n)").get()?.is_big_int_object()
+            assert eval(s, "Object(true)").get()?.is_boolean_object()
+            assert eval(s, "Object('a')").get()?.is_string_object()
+            assert eval(s, "Object(Symbol())").get()?.is_symbol_object()
+            assert !eval(s, "1n").get()?.is_big_int_object()
+            assert eval(s, "Symbol()").get()?.is_name()
+            assert eval(s, "'a'").get()?.is_name()
+            assert !eval(s, "1").get()?.is_name()
+            assert eval(s, "'12'").get()?.to_big_int(s).get()?.type_repr() == "bigint"
+            s.try_catch { s, tc =>
+                assert v8.Number.new(s, 1.5).to_big_int(s) is .None
+                assert tc.has_caught()
+            }
+            assert v8.String.new(s, "").to_boolean(s).is_false()
+            assert eval(s, "new Uint8ClampedArray(1)").get()?.type_repr() == "Uint8ClampedArray"
+            assert eval(s, "(function* () { })").get()?.type_repr() == "Generator function"
+            assert eval(s, "({ })").get()?.type_repr() == "unknown"
+            assert v8.null(s).type_repr() == "null"
+        }?
+    }
+}
+
+// Ours.
+test "contents of a view" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_context { s =>
+            let view = v8.Uint8Array.try_from(eval(s, "new Uint8Array([1, 2, 3])").get()?).get()?
+            assert v8.ArrayBufferView.get_contents(view) == [1, 2, 3]
+            assert v8.ArrayBufferView.has_buffer(view)
+        }?
+    }
+}
+
+// --- WebAssembly ---
+
+@c_fn("bv8_test_allow_wasm")
+pub fn context_test_allow_wasm(context: v8.Raw, source: v8.Raw) -> bool needs { v8.Sys } {
+    v8.allow_wasm_scope(context, source) { _s, context, _source => v8.Context.get_aligned_pointer_from_embedder_data(context, 5) == 2 }
+}
+
+// Ours.
+test "allow_wasm_code_generation_callback" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_context { s =>
+            s.set_allow_wasm_code_generation_callback(ContextCallbacks.allow_wasm())
+            let context = s.get_current_context()
+            v8.Context.set_aligned_pointer_in_embedder_data(context, 5, 0)
+            s.try_catch { s, tc =>
+                assert eval(s, WASM) is .None
+                assert tc.has_caught()
+            }
+            v8.Context.set_aligned_pointer_in_embedder_data(context, 5, 2)
+            assert eval(s, WASM) is .Some(_)
+        }
+    }
+}
+
+@c_fn("bv8_test_wasm_resolve")
+pub fn context_test_wasm_resolve(isolate: v8.IsolatePtr, context: v8.Raw, resolver: v8.Raw, value: v8.Raw, success: i32) needs { v8.Sys } {
+    v8.wasm_async_resolve_scope(isolate, context, resolver, value, success) { s, resolver, value, success =>
+        s.set_data(0, s.get_data(0) + 1)
+        let _ = match success {
+            .Success => v8.PromiseResolver.resolve(resolver, s, value)
+            .Fail => v8.PromiseResolver.reject(resolver, s, value)
+        }
+    }
+}
+
+// Ours.
+test "wasm_async_resolve_promise_callback" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        with_context { s =>
+            s.set_wasm_async_resolve_promise_callback(ContextCallbacks.wasm_resolve())
+            let code = "
+                WebAssembly.compile(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0])).then((m) => { globalThis.good = m });
+                WebAssembly.compile(new Uint8Array([1])).catch((e) => { globalThis.bad = e });
+            "
+            assert eval(s, code) is .Some(_)
+            for _ in 0..10_000_000 {
+                s.pump_message_loop()
+                if s.get_data(0) == 2 { break }
+            }
+            s.perform_microtask_checkpoint()
+            assert is_true(s, "good instanceof WebAssembly.Module && bad instanceof WebAssembly.CompileError")
+        }
+    }
+}
+
+// --- Raw memory ---
+
+@c_fn("bv8_test_raw_deleter")
+pub fn context_test_raw_deleter(address: u64, length: u64, data: u64) {
+    assert address != 0
+    assert length == 4
+    counter_add(data)
+}
+
+@c_fn("bv8_test_raw_destructor")
+pub fn context_test_raw_destructor(address: u64, length: u64) {
+    assert address != 0
+    assert length == 4 || length == 2
+}
+
+// Ours.
+test "raw memory" {
+    provide { v8.Sys, ContextCallbacks, v8.RawMemory } {
+        let counter = counter_new()
+        let owner = v8.ArrayBuffer.new_backing_store_from_bytes([97, 98, 99, 100])
+        defer v8.BackingStore.release(move owner)
+        let address = owner.data()
+        with_context { s =>
+            let store = v8.ArrayBuffer.new_backing_store_from_ptr(address, 4, .Some(ContextCallbacks.raw_deleter()), counter)
+            assert store.data() == address
+            let buffer = v8.ArrayBuffer.with_backing_store(s, store)
+            v8.BackingStore.release(move store)
+            assert v8.ArrayBuffer.data(buffer) == address
+            let view = v8.Uint8Array.new(s, buffer, 1, 2).get()?
+            assert v8.ArrayBufferView.data(view) == address + 1
+            set_global(s, "view", view)
+            assert is_true(s, "view[0] === 98")
+            assert eval(s, "view[1] = 120") is .Some(_)
+            assert owner.get(2) == .Some(120)
+            assert counter_get(counter) == 0
+            assert v8.ArrayBuffer.detach(buffer) == .Some(true)
+
+            let shared = v8.SharedArrayBuffer.new_backing_store_from_ptr(address, 4, .None, 0)
+            assert v8.SharedArrayBuffer.data(v8.SharedArrayBuffer.with_backing_store(s, shared)) == address
+            v8.BackingStore.release(move shared)
+
+            let text = v8.String.new_external_onebyte_raw(s, address, 4, ContextCallbacks.raw_destructor()).get()?
+            assert v8.String.to_str_lossy(text, s) == "abxd"
+            assert v8.String.is_external_onebyte(text)
+            let text = v8.String.new_external_twobyte_raw(s, address, 2, ContextCallbacks.raw_destructor()).get()?
+            assert v8.String.length(text) == 2
+            assert v8.String.is_external_twobyte(text)
+        }?
+        assert counter_get(counter) == 1
+    }
+}

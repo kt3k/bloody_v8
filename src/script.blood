@@ -6,12 +6,12 @@ pub const MAX_EMBEDDER_DATA: u64 = 1024
 
 /// Makes a context: a global object with its own set of JavaScript built-ins.
 pub fn Context.new<C>(s: v8.Scope<C>) -> v8.Local<v8.Context> needs { v8.Sys } {
-    wrap(s, v8.Sys.context_new(s.isolate, .None, .None, .None))
+    wrap(s, v8.Sys.bv8_context_new(s.isolate, .None, 0))
 }
 
 /// Makes a context whose global object is an instance of `global_template`.
 pub fn Context.from_template<C>(s: v8.Scope<C>, global_template: v8.Local<v8.ObjectTemplate>) -> v8.Local<v8.Context> needs { v8.Sys } {
-    wrap(s, v8.Sys.context_new(s.isolate, .Some(global_template.raw), .None, .None))
+    wrap(s, v8.Sys.bv8_context_new(s.isolate, .Some(global_template.raw), 0))
 }
 
 /// The global object: `globalThis` in JavaScript.

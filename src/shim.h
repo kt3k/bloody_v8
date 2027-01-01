@@ -25,8 +25,10 @@ typedef const void *Handle;
 #define node_init bloody_v8_node_init
 #define node_link bloody_v8_node_link
 #define node_unlink bloody_v8_node_unlink
+#define queues_close bloody_v8_queues_close
 #define remote_close bloody_v8_remote_close
 #define remote_new bloody_v8_remote_new
+#define store_ref_from_unique bloody_v8_store_ref_from_unique
 #define v8_release bloody_v8_release
 #define v8_retain bloody_v8_retain
 
@@ -34,6 +36,12 @@ typedef const void *Handle;
 typedef struct {
   void *pointers[2];
 } SharedPtr;
+
+/* A `std::shared_ptr<v8::BackingStore>` on the C heap. */
+typedef SharedPtr StoreRef;
+typedef struct BackingStore BackingStore;
+/* Takes a `std::unique_ptr`. Returns NULL for NULL. */
+StoreRef *store_ref_from_unique(BackingStore *);
 
 /* A copy of bytes whose length Blood cannot know in advance. `bv8_bytes_take` frees it. */
 typedef struct {
@@ -72,8 +80,8 @@ void remote_close(Remote *);
  * isolate is gone is harmless. An isolate and its handles stay on one thread. */
 typedef struct {
   Isolate *isolate; /* NULL once disposed. */
-  size_t handles;   /* Globals, weak handles, Wasm streams and inspectors. */
-  Node weaks, streams, inspectors;
+  size_t handles;   /* Globals, weak handles, Wasm streams, inspectors and microtask queues. */
+  Node weaks, streams, inspectors, queues;
   PromiseRejectCallback on_promise_reject;
   SnapshotCreator *creator; /* NULL unless this isolate makes a snapshot. */
   StartupData blob;         /* Owns `data`. */
@@ -86,6 +94,8 @@ Annex *annex_of(Isolate *);
 void annex_release(Annex *);
 /* Ends the inspectors and their sessions. Their handles stay, and are then useless. */
 void inspectors_close(Annex *);
+/* Lets go of the microtask queues. */
+void queues_close(Annex *);
 
 /* The platform of this process. */
 Platform *current_platform(void);

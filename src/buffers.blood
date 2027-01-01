@@ -243,6 +243,20 @@ pub fn ArrayBufferView.shared_buffer<V: v8.IsArrayBufferView, C>(v: v8.Local<V>,
     if v8.Sys.value_is_shared_array_buffer(raw) { .Some(wrap(s, raw)) } else { .None }
 }
 
+/// Whether the view has a buffer already. With rusty_v8's build of V8 this is always true. Other builds
+/// keep a small array in V8's heap until something asks for its buffer.
+pub fn ArrayBufferView.has_buffer<V: v8.IsArrayBufferView>(v: v8.Local<V>) -> bool needs { v8.Sys } {
+    v8.Sys.array_buffer_view_has_buffer(v.raw)
+}
+
+/// A copy of the bytes.
+pub fn ArrayBufferView.get_contents<V: v8.IsArrayBufferView>(v: v8.Local<V>) -> Vec<u8> needs { v8.Sys } {
+    let out = Vec.zeroed_u8(v8.ArrayBufferView.byte_length(v))
+    let n = v8.ArrayBufferView.copy_contents(v, mut out)
+    out.truncate(n)
+    out
+}
+
 pub fn ArrayBufferView.byte_length<V: v8.IsArrayBufferView>(v: v8.Local<V>) -> u64 needs { v8.Sys } {
     v8.Sys.array_buffer_view_byte_length(v.raw)
 }

@@ -129,6 +129,36 @@ pub fn dynamic_import_scope(
     escaping_callback(context, anchor) { s, out => body(mut s, request, mut out) }
 }
 
+/// Handles `import.source()` and `import.defer()`. Write the body of `callback` with
+/// `v8.dynamic_import_with_phase_scope`.
+pub fn Scope.set_host_import_module_with_phase_dynamically_callback<C>(
+    s: v8.Scope<C>,
+    callback: std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw, i32, v8.Raw) -> Option<v8.Raw>>,
+) needs { v8.Sys } {
+    v8.Sys.isolate_set_host_import_module_with_phase_dynamically_callback(s.isolate, callback)
+}
+
+/// Like `dynamic_import_scope`. The promise is for the source object, or for the namespace of the
+/// `Defer` phase.
+pub fn dynamic_import_with_phase_scope(
+    context: v8.Raw,
+    host_defined_options: v8.Raw,
+    resource_name: v8.Raw,
+    specifier: v8.Raw,
+    phase: i32,
+    import_attributes: v8.Raw,
+    body: (mut v8.Scope<v8.InContext>, v8.DynamicImportRequest, v8.ModuleImportPhase, mut v8.Escape<v8.Promise>) -> (),
+) -> Option<v8.Raw> needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let request = v8.DynamicImportRequest {
+        host_defined_options: bind_option(anchor, primitive_array(host_defined_options))
+        resource_name: bind(anchor, resource_name)
+        specifier: bind(anchor, specifier)
+        import_attributes: bind(anchor, import_attributes)
+    }
+    escaping_callback(context, anchor) { s, out => body(mut s, request, import_phase(phase), mut out) }
+}
+
 /// If there are no options, V8 passes an empty array or some other value.
 priv fn primitive_array(options: v8.Raw) -> Option<v8.Raw> needs { v8.Sys } {
     if v8.Sys.data_is_fixed_array(options) && v8.Sys.fixed_array_length(options) > 0 { .Some(options) } else { .None }
@@ -203,4 +233,48 @@ pub fn prepare_stack_trace_scope(
     let error = bind<v8.Value>(anchor, error)
     let sites = bind<v8.Array>(anchor, sites)
     escaping_callback(context, anchor) { s, out => body(mut s, error, sites, mut out) }
+}
+
+// --- WebAssembly ---
+
+/// Asks `callback` whether a context may compile Wasm. Write its body with `v8.allow_wasm_scope`.
+pub fn Scope.set_allow_wasm_code_generation_callback<C>(s: v8.Scope<C>, callback: std.ffi.CFn<fn(v8.Raw, v8.Raw) -> bool>) needs { v8.Sys } {
+    v8.Sys.isolate_set_allow_wasm_code_generation_callback(s.isolate, callback)
+}
+
+/// The body gets the context that wants to compile, and returns whether it may.
+pub fn allow_wasm_scope(context: v8.Raw, source: v8.Raw, body: (mut v8.Scope<v8.InContext>, v8.Local<v8.Context>, v8.Local<v8.String>) -> bool) -> bool needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let handle = bind<v8.Context>(anchor, context)
+    let source = bind<v8.String>(anchor, source)
+    callback_body(v8.Sys.bv8_isolate_current(), context, anchor) { s =>
+        s.try_catch { s, _tc => body(mut s, handle, source) }
+    }
+}
+
+/// Whether V8 could compile the Wasm.
+@derive(Copy, Eq, Show)
+pub enum WasmAsyncSuccess { Success, Fail }
+
+/// Calls `callback` to settle the promises of `WebAssembly.compile` and the like, instead of V8. Write
+/// its body with `v8.wasm_async_resolve_scope`.
+pub fn Scope.set_wasm_async_resolve_promise_callback<C>(s: v8.Scope<C>, callback: std.ffi.CFn<fn(v8.IsolatePtr, v8.Raw, v8.Raw, v8.Raw, i32) -> ()>) needs { v8.Sys } {
+    v8.Sys.isolate_set_wasm_async_resolve_promise_callback(s.isolate, callback)
+}
+
+/// The body must resolve the promise with the value after a `Success`, and reject it with the value
+/// after a `Fail`.
+pub fn wasm_async_resolve_scope(
+    isolate: v8.IsolatePtr,
+    context: v8.Raw,
+    resolver: v8.Raw,
+    value: v8.Raw,
+    success: i32,
+    body: (mut v8.Scope<v8.InContext>, v8.Local<v8.PromiseResolver>, v8.Local<v8.Value>, v8.WasmAsyncSuccess) -> (),
+) needs { v8.Sys } {
+    let anchor = v8.Anchor { marker: 0 }
+    let resolver = bind<v8.PromiseResolver>(anchor, resolver)
+    let value = bind<v8.Value>(anchor, value)
+    let success: v8.WasmAsyncSuccess = if success == 0 { .Success } else { .Fail }
+    callback_body(isolate, context, anchor) { s => body(mut s, resolver, value, success) }
 }

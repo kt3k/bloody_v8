@@ -79,6 +79,19 @@ pub fn Module.get_module_namespace<C>(m: v8.Local<v8.Module>, s: v8.Scope<C>) ->
     wrap(s, v8.Sys.module_get_module_namespace(m.raw))
 }
 
+/// Like `Module.get_module_namespace`. For the `Defer` phase, the object runs the module when something
+/// first reads a property. It needs the flag `--js-defer-import-eval`. Traps for the `Source` phase, in
+/// which a module has no namespace.
+pub fn Module.get_module_namespace_with_phase<C>(m: v8.Local<v8.Module>, s: v8.Scope<C>, phase: v8.ModuleImportPhase) -> v8.Local<v8.Object> needs { v8.Sys } {
+    assert v8.Module.is_linked(m)
+    let code = match phase {
+        .Source => assert false
+        .Defer => 1
+        .Evaluation => 2
+    }
+    wrap(s, v8.Sys.module_get_module_namespace2(m.raw, code))
+}
+
 pub fn Module.get_identity_hash(m: v8.Local<v8.Module>) -> i32 needs { v8.Sys } {
     v8.Sys.module_get_identity_hash(m.raw)
 }
@@ -97,13 +110,32 @@ pub fn Module.instantiate_module(
     s: v8.Scope<v8.InContext>,
     resolve: std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>,
 ) -> Option<bool> needs { v8.Sys } {
-    maybe_bool(v8.Sys.bv8_module_instantiate(m.raw, here(s), resolve))
+    maybe_bool(v8.Sys.bv8_module_instantiate(m.raw, here(s), resolve, .None))
+}
+
+/// Like `Module.instantiate_module`, where `resolve_source` handles `import source x from "y"`. Write its
+/// body with `v8.resolve_source_scope`. This needs the flag `--js-source-phase-imports`.
+pub fn Module.instantiate_module2(
+    m: v8.Local<v8.Module>,
+    s: v8.Scope<v8.InContext>,
+    resolve: std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>,
+    resolve_source: std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>,
+) -> Option<bool> needs { v8.Sys } {
+    maybe_bool(v8.Sys.bv8_module_instantiate(m.raw, here(s), resolve, .Some(resolve_source)))
 }
 
 /// Runs the module and its imports. The result is a promise. Traps if the module is not linked yet.
 pub fn Module.evaluate(m: v8.Local<v8.Module>, s: v8.Scope<v8.InContext>) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
     assert v8.Module.is_linked(m)
     wrap_option(s, v8.Sys.module_evaluate(m.raw, here(s)))
+}
+
+/// Runs only those imports of the module that use top-level `await`. The result is a promise. When it is
+/// fulfilled, give the program the namespace of the `Defer` phase: this is how to handle `import.defer()`.
+/// Traps if the module is not linked yet.
+pub fn Module.evaluate_for_import_defer(m: v8.Local<v8.Module>, s: v8.Scope<v8.InContext>) -> Option<v8.Local<v8.Value>> needs { v8.Sys } {
+    assert v8.Module.is_linked(m)
+    wrap_option(s, v8.Sys.module_evaluate_for_import_defer(m.raw, here(s)))
 }
 
 /// Whether the module or an import uses top-level `await`. Traps if the module is not linked yet.
@@ -154,7 +186,11 @@ pub fn ModuleRequest.get_specifier<C>(r: v8.Local<v8.ModuleRequest>, s: v8.Scope
 }
 
 pub fn ModuleRequest.get_phase(r: v8.Local<v8.ModuleRequest>) -> v8.ModuleImportPhase needs { v8.Sys } {
-    match v8.Sys.module_request_get_phase(r.raw) {
+    import_phase(v8.Sys.module_request_get_phase(r.raw))
+}
+
+priv fn import_phase(code: i32) -> v8.ModuleImportPhase {
+    match code {
         0 => .Source
         1 => .Defer
         _ => .Evaluation

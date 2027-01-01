@@ -4,7 +4,6 @@
  * modules go through a `SharedTable`: the stream holds only an index. Host objects go to callbacks. */
 #include "shim.h"
 
-typedef struct BackingStore BackingStore;
 typedef struct CompiledWasmModule CompiledWasmModule;
 enum { JUST_FALSE, JUST_TRUE, NOTHING }; /* rusty_v8's `MaybeBool`. */
 

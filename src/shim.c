@@ -34,7 +34,6 @@ Handle v8__ScriptCompiler__CompileModule(Isolate *, void *source, int options, i
 void *v8__ArrayBuffer__Data(Handle);
 size_t v8__ArrayBuffer__ByteLength(Handle);
 
-typedef struct BackingStore BackingStore;
 
 SharedPtr std__shared_ptr__v8__ArrayBuffer__Allocator__CONVERT__std__unique_ptr(void *);
 void std__shared_ptr__v8__ArrayBuffer__Allocator__reset(SharedPtr *);
@@ -198,6 +197,7 @@ Isolate *bv8_isolate_new(const uint64_t *limits, bool allow_atomics_wait, bool s
   node_init(&annex->weaks);
   node_init(&annex->streams);
   node_init(&annex->inspectors);
+  node_init(&annex->queues);
   CreateParams params;
   v8__Isolate__CreateParams__CONSTRUCT(&params);
   set_limits(params.constraints, limits);
@@ -254,6 +254,7 @@ static Bytes *isolate_end(Isolate *isolate, bool make_blob, bool keep_function_c
   remote_close(annex->remote);
   annex->remote = NULL;
   inspectors_close(annex);
+  queues_close(annex);
   streams_reset(annex);
   if (annex->creator) {
     v8__Isolate__Enter(isolate); /* The destructor exits it. */
@@ -487,15 +488,16 @@ enum { SCRIPT, UNBOUND_SCRIPT, MODULE, FUNCTION };
 
 /* `arguments` and `extensions` are only for a FUNCTION. An empty `cache` means no cache. */
 Handle bv8_compile(int kind, Handle context, Isolate *isolate, Handle source, Handle name_or_null,
-                   int line, int column, Handle host_options_or_null, const uint8_t *cache,
-                   size_t length, int options, bool *rejected, const Handle arguments[],
-                   size_t argument_count, const Handle extensions[], size_t extension_count) {
+                   int line, int column, bool shared_cross_origin, Handle source_map_url_or_null,
+                   bool opaque, Handle host_options_or_null, const uint8_t *cache, size_t length,
+                   int options, bool *rejected, const Handle arguments[], size_t argument_count,
+                   const Handle extensions[], size_t extension_count) {
   Opaque origin, buffer;
   bool has_origin = name_or_null || kind == MODULE;
   if (has_origin) {
     v8__ScriptOrigin__CONSTRUCT(&origin, name_or_null ? name_or_null : v8__Undefined(isolate), line,
-                                column, false, -1, NULL, false, false, kind == MODULE,
-                                host_options_or_null);
+                                column, shared_cross_origin, -1, source_map_url_or_null, opaque,
+                                false, kind == MODULE, host_options_or_null);
   }
   CachedData *cached = length ? v8__ScriptCompiler__CachedData__NEW(cache, (int)length) : NULL;
   v8__ScriptCompiler__Source__CONSTRUCT(&buffer, source, has_origin ? &origin : NULL, cached);
@@ -520,14 +522,6 @@ Bytes *bv8_create_code_cache(int kind, Handle handle) {
   Bytes *bytes = bytes_new(cached->data, (size_t)cached->length);
   v8__ScriptCompiler__CachedData__DELETE(cached);
   return bytes;
-}
-
-typedef Handle (*ResolveModuleCallback)(Handle context, Handle specifier, Handle attributes,
-                                        Handle referrer);
-int v8__Module__InstantiateModule(Handle, Handle context, ResolveModuleCallback, void *source);
-
-int bv8_module_instantiate(Handle module, Handle context, ResolveModuleCallback resolve) {
-  return v8__Module__InstantiateModule(module, context, resolve, NULL);
 }
 
 typedef struct {
@@ -654,7 +648,6 @@ uint64_t bv8_external_value(Handle external) { return (uintptr_t)v8__External__V
 /* --- Backing stores ----------------------------------------------------------------------- */
 
 /* One reference to a backing store. */
-typedef SharedPtr StoreRef;
 
 static StoreRef *store_ref(SharedPtr shared) {
   StoreRef *self = malloc(sizeof(StoreRef));
@@ -664,7 +657,7 @@ static StoreRef *store_ref(SharedPtr shared) {
   return self;
 }
 
-static StoreRef *store_ref_from_unique(BackingStore *store) {
+StoreRef *store_ref_from_unique(BackingStore *store) {
   return store ? store_ref(std__shared_ptr__v8__BackingStore__CONVERT__std__unique_ptr(store)) : NULL;
 }
 

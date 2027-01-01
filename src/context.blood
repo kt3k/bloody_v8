@@ -1,0 +1,151 @@
+/// Options, embedder data and microtask queues of contexts.
+namespace v8
+
+// --- Contexts ---
+
+pub struct ContextOptions {
+    /// Makes the global object.
+    global_template: Option<v8.Local<v8.ObjectTemplate>> = .None
+    /// By default, the context uses the queue of the isolate.
+    microtask_queue: Option<v8.MicrotaskQueue> = .None
+}
+
+/// Makes a context. Traps if the microtask queue is gone.
+pub fn Context.new_with_options<C>(s: v8.Scope<C>, options: v8.ContextOptions) -> v8.Local<v8.Context> needs { v8.Sys } {
+    let queue: u64 = match options.microtask_queue { .Some(q) => q.address, .None => 0 }
+    assert queue == 0 || v8.Sys.bv8_queue_exists(s.isolate, queue)
+    wrap(s, v8.Sys.bv8_context_new(s.isolate, raw_option(options.global_template), queue))
+}
+
+/// Cuts the link between the context and its global object, for a context that the program no longer
+/// needs. The context loses its microtask queue and its pending microtasks.
+pub fn Context.detach_global(c: v8.Local<v8.Context>) needs { v8.Sys } {
+    v8.Sys.context_detach_global(c.raw)
+}
+
+/// An object through which V8 offers functions of its own to the program, such as `console` and
+/// `getContinuationPreservedEmbedderData`.
+pub fn Context.get_extras_binding_object<C>(c: v8.Local<v8.Context>, s: v8.Scope<C>) -> v8.Local<v8.Object> needs { v8.Sys } {
+    wrap(s, v8.Sys.context_get_extras_binding_object(c.raw))
+}
+
+/// Whether `eval` and `new Function` may compile strings. The default is true.
+pub fn Context.set_allow_generation_from_strings(c: v8.Local<v8.Context>, allow: bool) needs { v8.Sys } {
+    v8.Sys.context_allow_code_generation_from_strings(c.raw, allow)
+}
+
+pub fn Context.is_code_generation_from_strings_allowed(c: v8.Local<v8.Context>) -> bool needs { v8.Sys } {
+    v8.Sys.bv8_context_allows_code_generation_from_strings(c.raw)
+}
+
+/// Attaches a number to the context, such as a handle of `std.hot` without its lowest bit. V8 expects
+/// pointers, so the number must be even. This is faster than `Context.set_embedder_data`, which has
+/// the same slots: use each index for only one of the two. A snapshot does not keep the numbers.
+pub fn Context.set_aligned_pointer_in_embedder_data(c: v8.Local<v8.Context>, index: u64, number: u64) needs { v8.Sys } {
+    assert index < v8.MAX_EMBEDDER_DATA
+    assert number % 2 == 0
+    v8.Sys.bv8_context_set_pointer(c.raw, index.to_i32(), number)
+}
+
+/// The number from `Context.set_aligned_pointer_in_embedder_data`. Returns 0 for an index beyond the
+/// used ones, and any number for an index that is not in use.
+pub fn Context.get_aligned_pointer_from_embedder_data(c: v8.Local<v8.Context>, index: u64) -> u64 needs { v8.Sys } {
+    assert index < v8.MAX_EMBEDDER_DATA
+    v8.Sys.bv8_context_get_pointer(c.raw, index.to_i32())
+}
+
+/// Calls these functions for each step in the life of each promise of the current context. `before` and
+/// `after` surround each reaction. `.None` means no function. This makes promises slow.
+pub fn Scope.set_promise_hooks(
+    s: v8.Scope<v8.InContext>,
+    init: Option<v8.Local<v8.Function>>,
+    before: Option<v8.Local<v8.Function>>,
+    after: Option<v8.Local<v8.Function>>,
+    resolve: Option<v8.Local<v8.Function>>,
+) needs { v8.Sys } {
+    v8.Sys.context_set_promise_hooks(here(s), raw_option(init), raw_option(before), raw_option(after), raw_option(resolve))
+}
+
+/// A value that follows the program through `await` and promise reactions, like the store of an
+/// `AsyncLocalStorage`. `undefined` if there is none.
+pub fn Scope.get_continuation_preserved_embedder_data(s: v8.Scope<v8.InContext>) -> v8.Local<v8.Value> needs { v8.Sys } {
+    wrap(s, v8.Sys.context_get_continuation_preserved_embedder_data(s.isolate))
+}
+
+pub fn Scope.set_continuation_preserved_embedder_data<T: v8.IsValue>(s: v8.Scope<v8.InContext>, value: v8.Local<T>) needs { v8.Sys } {
+    v8.Sys.context_set_continuation_preserved_embedder_data(s.isolate, value.raw)
+}
+
+// --- Data of an isolate ---
+
+/// How many numbers `Scope.set_data` can attach.
+pub fn Scope.get_number_of_data_slots<C>(s: v8.Scope<C>) -> u32 needs { v8.Sys } {
+    v8.Sys.bv8_isolate_data_slots(s.isolate)
+}
+
+/// Attaches a number to the isolate, such as a handle of `std.hot`, which can hold any value. Traps
+/// unless `slot` is less than `Scope.get_number_of_data_slots`.
+pub fn Scope.set_data<C>(s: v8.Scope<C>, slot: u32, number: u64) needs { v8.Sys } {
+    assert slot < v8.Sys.bv8_isolate_data_slots(s.isolate)
+    v8.Sys.bv8_isolate_set_data(s.isolate, slot, number)
+}
+
+/// The number from `Scope.set_data`, or 0.
+pub fn Scope.get_data<C>(s: v8.Scope<C>, slot: u32) -> u64 needs { v8.Sys } {
+    assert slot < v8.Sys.bv8_isolate_data_slots(s.isolate)
+    v8.Sys.bv8_isolate_get_data(s.isolate, slot)
+}
+
+// --- Microtask queues ---
+
+/// Where the microtasks of some contexts wait, such as promise reactions. Contexts that use each
+/// other's objects should share a queue.
+///
+/// This does not keep the queue alive, but its contexts do, and so does a `MicrotaskQueueHandle`. The
+/// functions below trap if the queue is gone or belongs to another isolate.
+@derive(Copy, Eq)
+pub struct MicrotaskQueue { priv address: u64 }
+
+/// Keeps a queue alive. It is linear: end it with `MicrotaskQueueHandle.release`.
+pub linear struct MicrotaskQueueHandle { priv ptr: v8.QueueRootPtr }
+
+@derive(Copy)
+@repr(transparent)
+pub struct QueueRootPtr { priv raw: u64 }
+
+pub fn MicrotaskQueue.new<C>(s: v8.Scope<C>, policy: v8.MicrotasksPolicy) -> v8.MicrotaskQueueHandle needs { v8.Sys } {
+    v8.MicrotaskQueueHandle { ptr: v8.Sys.bv8_queue_new(s.isolate, policy_code(policy)) }
+}
+
+pub fn MicrotaskQueueHandle.queue(h: v8.MicrotaskQueueHandle) -> v8.MicrotaskQueue needs { v8.Sys } {
+    v8.MicrotaskQueue { address: v8.Sys.bv8_queue_address(h.ptr) }
+}
+
+pub fn MicrotaskQueueHandle.release(move h: v8.MicrotaskQueueHandle) needs { v8.Sys } {
+    let v8.MicrotaskQueueHandle { ptr } = move h
+    v8.Sys.bv8_queue_release(ptr)
+}
+
+pub fn MicrotaskQueue.enqueue_microtask<C>(q: v8.MicrotaskQueue, s: v8.Scope<C>, function: v8.Local<v8.Function>) needs { v8.Sys } {
+    assert v8.Sys.bv8_queue_enqueue(s.isolate, q.address, function.raw)
+}
+
+/// Runs the microtasks until there are none left.
+pub fn MicrotaskQueue.perform_checkpoint<C>(q: v8.MicrotaskQueue, s: v8.Scope<C>) needs { v8.Sys } {
+    assert v8.Sys.bv8_queue_perform_checkpoint(s.isolate, q.address)
+}
+
+pub fn MicrotaskQueue.is_running_microtasks<C>(q: v8.MicrotaskQueue, s: v8.Scope<C>) -> bool needs { v8.Sys } {
+    v8.Sys.bv8_queue_is_running(s.isolate, q.address)
+}
+
+/// The queue of the context, or `.None` after `Context.detach_global`.
+pub fn Context.get_microtask_queue(c: v8.Local<v8.Context>) -> Option<v8.MicrotaskQueue> needs { v8.Sys } {
+    let address = v8.Sys.bv8_queue_of(c.raw)
+    if address == 0 { .None } else { .Some(v8.MicrotaskQueue { address }) }
+}
+
+/// Makes the context use another queue. Traps after `Context.detach_global`.
+pub fn Context.set_microtask_queue<C>(c: v8.Local<v8.Context>, s: v8.Scope<C>, queue: v8.MicrotaskQueue) needs { v8.Sys } {
+    assert v8.Sys.bv8_context_set_queue(s.isolate, c.raw, queue.address)
+}

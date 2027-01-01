@@ -1,0 +1,66 @@
+/// Memory that V8 and the program share by address, without a copy.
+///
+/// Nothing here can check that an address is valid. So these functions need a capability of their own:
+/// only a program that provides `v8.RawMemory` can reach them, and it vouches for its addresses. They
+/// are for memory of other C libraries. The rest of this package copies bytes and needs no such care.
+namespace v8
+
+/// Permission to use the functions of this file: `provide { v8.Sys, v8.RawMemory }`.
+pub extern service RawMemory {
+    priv fn backing_store(address: u64, length: u64, shared: bool, deleter: Option<std.ffi.CFn<fn(u64, u64, u64) -> ()>>, data: u64) -> v8.BackingStorePtr = "bv8_raw_backing_store"
+    priv fn backing_store_data(store: v8.BackingStorePtr) -> u64 = "bv8_raw_backing_store_data"
+    priv fn buffer_data(buffer: v8.Raw, shared: bool) -> u64 = "bv8_raw_buffer_data"
+    priv fn view_data(view_: v8.Raw) -> u64 = "bv8_raw_view_data"
+    priv fn string_one_byte(isolate: v8.IsolatePtr, address: u64, length: u64, destructor: std.ffi.CFn<fn(u64, u64) -> ()>) -> Option<v8.Raw> = "bv8_raw_string_one_byte"
+    priv fn string_two_byte(isolate: v8.IsolatePtr, address: u64, length: u64, destructor: std.ffi.CFn<fn(u64, u64) -> ()>) -> Option<v8.Raw> = "bv8_raw_string_two_byte"
+}
+
+/// A backing store that uses `length` bytes at `address`.
+///
+/// The memory must stay valid until `deleter` runs. V8 calls `deleter` on any thread, with the address,
+/// the length and `data`, when nothing uses the memory anymore. It must not use V8. `.None` is for
+/// memory that lives as long as the process.
+pub fn ArrayBuffer.new_backing_store_from_ptr(address: u64, length: u64, deleter: Option<std.ffi.CFn<fn(u64, u64, u64) -> ()>>, data: u64) -> v8.BackingStore needs { v8.Sys, v8.RawMemory } {
+    v8.BackingStore { ptr: v8.RawMemory.backing_store(address, length, false, deleter, data) }
+}
+
+/// Like `ArrayBuffer.new_backing_store_from_ptr`. Other threads can use the memory at any time.
+pub fn SharedArrayBuffer.new_backing_store_from_ptr(address: u64, length: u64, deleter: Option<std.ffi.CFn<fn(u64, u64, u64) -> ()>>, data: u64) -> v8.BackingStore needs { v8.Sys, v8.RawMemory } {
+    v8.BackingStore { ptr: v8.RawMemory.backing_store(address, length, true, deleter, data) }
+}
+
+/// The address of the bytes, which is valid as long as the program or V8 holds the store. It can be 0
+/// if there are no bytes.
+pub fn BackingStore.data(b: v8.BackingStore) -> u64 needs { v8.RawMemory } {
+    v8.RawMemory.backing_store_data(b.ptr)
+}
+
+/// The address of the bytes. It is valid until JavaScript detaches the buffer or V8 frees it. Keep a
+/// `BackingStore` to use it longer.
+pub fn ArrayBuffer.data(b: v8.Local<v8.ArrayBuffer>) -> u64 needs { v8.RawMemory } {
+    v8.RawMemory.buffer_data(b.raw, false)
+}
+
+/// Like `ArrayBuffer.data`.
+pub fn SharedArrayBuffer.data(b: v8.Local<v8.SharedArrayBuffer>) -> u64 needs { v8.RawMemory } {
+    v8.RawMemory.buffer_data(b.raw, true)
+}
+
+/// The address of the first byte of the view. It is valid as long as that of `ArrayBuffer.data`.
+pub fn ArrayBufferView.data<V: v8.IsArrayBufferView>(v: v8.Local<V>) -> u64 needs { v8.RawMemory } {
+    v8.RawMemory.view_data(v.raw)
+}
+
+/// A string that uses `length` Latin-1 bytes at `address`, which must not change.
+///
+/// V8 calls `destructor` with the address and the length when it frees the string, or at once if the
+/// length is 0. The destructor must not use V8. `.None` means that the string is too long; then the
+/// destructor does not run.
+pub fn String.new_external_onebyte_raw<C>(s: v8.Scope<C>, address: u64, length: u64, destructor: std.ffi.CFn<fn(u64, u64) -> ()>) -> Option<v8.Local<v8.String>> needs { v8.RawMemory } {
+    wrap_option(s, v8.RawMemory.string_one_byte(s.isolate, address, length, destructor))
+}
+
+/// Like `new_external_onebyte_raw`, for UTF-16. The length is in code units.
+pub fn String.new_external_twobyte_raw<C>(s: v8.Scope<C>, address: u64, length: u64, destructor: std.ffi.CFn<fn(u64, u64) -> ()>) -> Option<v8.Local<v8.String>> needs { v8.RawMemory } {
+    wrap_option(s, v8.RawMemory.string_two_byte(s.isolate, address, length, destructor))
+}

@@ -12,6 +12,12 @@ pub struct ScriptOrigin {
     /// The position of the script in the resource.
     line_offset: i32 = 0
     column_offset: i32 = 0
+    /// Whether the script comes from another origin and may be read, as for `<script crossorigin>`.
+    resource_is_shared_cross_origin: bool = false
+    /// Takes precedence over a `sourceMappingURL` comment, unless it is an empty string.
+    source_map_url: Option<v8.Local<v8.Value>> = .None
+    /// Whether the script comes from another origin and must stay secret, in `Message.is_opaque`.
+    resource_is_opaque: bool = false
     /// Data of the program. A callback for `import()` receives it.
     host_defined_options: Option<v8.Local<v8.PrimitiveArray>> = .None
 }
@@ -60,6 +66,12 @@ priv fn compile_source(
     }
     let line: i32 = match source.origin { .Some(o) => o.line_offset, .None => 0 }
     let column: i32 = match source.origin { .Some(o) => o.column_offset, .None => 0 }
+    let map: Option<v8.Raw> = match source.origin {
+        .Some(o) => raw_option(o.source_map_url)
+        .None => .None
+    }
+    let cross_origin: bool = match source.origin { .Some(o) => o.resource_is_shared_cross_origin, .None => false }
+    let opaque: bool = match source.origin { .Some(o) => o.resource_is_opaque, .None => false }
     let code = match options {
         .NoCompileOptions => 0
         .ConsumeCodeCache => 1
@@ -74,8 +86,8 @@ priv fn compile_source(
     assert cache.len() <= 2_147_483_647
     let rejected = false
     let result = v8.Sys.bv8_compile(
-        kind, here(s), s.isolate, source.source_string.raw, name, line, column, host_options, cache, code,
-        mut rejected, arguments, arguments.len(), extensions, extensions.len(),
+        kind, here(s), s.isolate, source.source_string.raw, name, line, column, cross_origin, map, opaque,
+        host_options, cache, code, mut rejected, arguments, arguments.len(), extensions, extensions.len(),
     )
     source.cached_data_rejected = rejected
     result
@@ -107,6 +119,25 @@ pub fn ScriptCompiler.compile_function(
     let names = raws(arguments)
     let extensions = raws(context_extensions)
     wrap_option(s, compile_source(s, 3, mut source, names, extensions, options))
+}
+
+/// The source map of the script: `ScriptOrigin.source_map_url` or the URL in a `sourceMappingURL` comment.
+/// `undefined` if there is none.
+pub fn UnboundScript.get_source_mapping_url<C>(l: v8.Local<v8.UnboundScript>, s: v8.Scope<C>) -> v8.Local<v8.Value> needs { v8.Sys } {
+    wrap(s, v8.Sys.unbound_script_get_source_mapping_url(l.raw))
+}
+
+/// The URL in a `sourceURL` comment. `undefined` if there is none.
+pub fn UnboundScript.get_source_url<C>(l: v8.Local<v8.UnboundScript>, s: v8.Scope<C>) -> v8.Local<v8.Value> needs { v8.Sys } {
+    wrap(s, v8.Sys.unbound_script_get_source_url(l.raw))
+}
+
+pub fn UnboundModuleScript.get_source_mapping_url<C>(l: v8.Local<v8.UnboundModuleScript>, s: v8.Scope<C>) -> v8.Local<v8.Value> needs { v8.Sys } {
+    wrap(s, v8.Sys.unbound_module_script_get_source_mapping_url(l.raw))
+}
+
+pub fn UnboundModuleScript.get_source_url<C>(l: v8.Local<v8.UnboundModuleScript>, s: v8.Scope<C>) -> v8.Local<v8.Value> needs { v8.Sys } {
+    wrap(s, v8.Sys.unbound_module_script_get_source_url(l.raw))
 }
 
 /// Identifies the version and flags of V8 that a code cache depends on.
