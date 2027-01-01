@@ -1,0 +1,8 @@
+// expect: use_after_move
+namespace compile_fail
+
+pub fn case() needs { v8.Sys } {
+    let isolate = v8.Isolate.snapshot_creator(.{})
+    let _ = v8.Isolate.create_blob(move isolate, .Clear)
+    isolate.scope { s => assert v8.Integer.new(s, 1).is_int32() }
+}

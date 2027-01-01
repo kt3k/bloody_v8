@@ -1,0 +1,211 @@
+// Ported from rusty_v8's tests/test_api.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+extern service Finalizers {
+    @c_symbol("bv8_test_finalizer")
+    fn finalizer() -> std.ffi.CFn<fn(v8.IsolatePtr, u64) -> ()>
+
+    @c_symbol("bv8_test_guaranteed_finalizer")
+    fn guaranteed() -> std.ffi.CFn<fn(u64) -> ()>
+
+    @c_symbol("bv8_test_releasing_finalizer")
+    fn releasing() -> std.ffi.CFn<fn(v8.IsolatePtr, u64) -> ()>
+
+    @c_symbol("bv8_test_unreachable_finalizer")
+    fn unreachable() -> std.ffi.CFn<fn(v8.IsolatePtr, u64) -> ()>
+
+    @c_symbol("bv8_test_unreachable_guaranteed")
+    fn unreachable_guaranteed() -> std.ffi.CFn<fn(u64) -> ()>
+}
+
+/// How often the finalizers of a test ran. It lives in a hot box.
+struct Calls { count: u32 }
+
+/// Where a callback puts or finds another hot box.
+struct Slot { raw: u64 }
+
+fn new_slot() -> u64 { std.hot.box_new(Slot { raw: 0 }) }
+
+fn get_slot(slot: u64) -> u64 {
+    std.hot.try_with_box<Slot, u64>(slot, |x: Slot| -> u64 { x.raw }) ?? 0
+}
+
+fn set_slot(slot: u64, raw: u64) {
+    assert std.hot.try_with_box_mut<Slot, bool>(slot, |mut x: Slot| -> bool {
+        x.raw = raw
+        true
+    }) is .Some(_)
+}
+
+fn new_calls() -> u64 { std.hot.box_new(Calls { count: 0 }) }
+
+fn add_call(calls: u64) {
+    assert std.hot.try_with_box_mut<Calls, bool>(calls, |mut c: Calls| -> bool {
+        c.count = c.count + 1
+        true
+    }) is .Some(_)
+}
+
+fn call_count(calls: u64) -> u32 {
+    std.hot.try_with_box<Calls, u32>(calls, |c: Calls| -> u32 { c.count }) ?? 1000
+}
+
+@c_fn("bv8_test_finalizer")
+pub fn finalizer_impl(isolate: v8.IsolatePtr, data: u64) needs { v8.Sys } {
+    v8.finalizer_scope(isolate) { s =>
+        // The isolate is usable.
+        assert v8.String.to_str_lossy(v8.String.new(s, "ok"), s) == "ok"
+        add_call(data)
+    }
+}
+
+@c_fn("bv8_test_guaranteed_finalizer")
+pub fn guaranteed_impl(data: u64) { add_call(data) }
+
+@c_fn("bv8_test_releasing_finalizer")
+pub fn releasing_impl(_isolate: v8.IsolatePtr, data: u64) needs { v8.Sys } {
+    let .Some(w) = std.hot.try_box_into_inner<v8.Weak<v8.Object>>(get_slot(data)) else { assert false }
+    assert w.is_empty()
+    w.reset()
+    set_slot(data, 0)
+}
+
+@c_fn("bv8_test_unreachable_finalizer")
+pub fn unreachable_finalizer_impl(_isolate: v8.IsolatePtr, _data: u64) { assert false }
+
+@c_fn("bv8_test_unreachable_guaranteed")
+pub fn unreachable_guaranteed_impl(_data: u64) { assert false }
+
+test "weak_handle" {
+    provide { v8.Sys } {
+        with_gc { s =>
+            let weak = s.nested { s =>
+                let local = v8.Object.new(s)
+                let weak = v8.Weak.new(s, local)
+                assert !weak.is_empty()
+                assert weak.to_local(s) is .Some(_)
+                if weak.to_local(s) is .Some(l) { assert l.strict_equals(local) }
+                weak
+            }
+            defer weak.reset()
+            s.request_garbage_collection_for_testing()
+            assert weak.is_empty()
+            assert weak.to_local(s) is .None
+            match weak.to_global(s) {
+                .Some(g) => {
+                    g.reset()
+                    assert false
+                }
+                .None => {}
+            }
+        }
+    }
+}
+
+test "finalizers" {
+    provide { v8.Sys, Finalizers } {
+        with_gc { s =>
+            // The finalizer for a released Weak is never called.
+            s.nested { s =>
+                v8.Weak.with_finalizer(s, v8.Object.new(s), Finalizers.unreachable(), 0).reset()
+            }
+            s.request_garbage_collection_for_testing()
+
+            let calls = new_calls()
+            let weak = s.nested { s => v8.Weak.with_finalizer(s, v8.Object.new(s), Finalizers.finalizer(), calls) }
+            assert !weak.is_empty()
+            s.request_garbage_collection_for_testing()
+            let _ = s.pump_message_loop()
+            assert weak.is_empty()
+            assert call_count(calls) == 1
+            weak.reset()
+        }
+    }
+}
+
+test "guaranteed_finalizers" {
+    provide { v8.Sys, Finalizers } {
+        with_gc { s =>
+            s.nested { s =>
+                v8.Weak.with_guaranteed_finalizer(s, v8.Object.new(s), Finalizers.unreachable_guaranteed(), 0).reset()
+            }
+            s.request_garbage_collection_for_testing()
+
+            let calls = new_calls()
+            let weak = s.nested { s => v8.Weak.with_guaranteed_finalizer(s, v8.Object.new(s), Finalizers.guaranteed(), calls) }
+            s.request_garbage_collection_for_testing()
+            let _ = s.pump_message_loop()
+            assert weak.is_empty()
+            assert call_count(calls) == 1
+            weak.reset()
+        }
+    }
+}
+
+test "drop_weak_from_raw_in_finalizer" {
+    provide { v8.Sys, Finalizers } {
+        with_gc { s =>
+            let data = new_slot()
+            let weak = s.nested { s => v8.Weak.with_finalizer(s, v8.Object.new(s), Finalizers.releasing(), data) }
+            let boxed = match std.hot.try_box_new(move weak) {
+                .Ok(handle) => handle
+                .Err(w) => {
+                    w.reset()
+                    assert false
+                }
+            }
+            set_slot(data, boxed)
+            s.request_garbage_collection_for_testing()
+            let _ = s.pump_message_loop()
+            // The finalizer took it.
+            assert get_slot(data) == 0
+        }
+    }
+}
+
+test "finalizer_on_kept_global" {
+    provide { v8.Sys, Finalizers } {
+        let regular = new_calls()
+        let guaranteed = new_calls()
+        let isolate = v8.Isolate.new(.{})
+        let (global, weak1, weak2) = isolate.scope { s =>
+            let context = v8.Context.new(s)
+            s.enter(context) { s =>
+                let object = v8.Object.new(s)
+                (
+                    v8.Global.new(s, object),
+                    v8.Weak.with_finalizer(s, object, Finalizers.finalizer(), regular),
+                    v8.Weak.with_guaranteed_finalizer(s, object, Finalizers.guaranteed(), guaranteed),
+                )
+            }
+        }
+        isolate.dispose()
+        assert weak1.is_empty()
+        assert weak2.is_empty()
+        assert call_count(regular) == 0
+        assert call_count(guaranteed) == 1
+        weak1.reset()
+        weak2.reset()
+        global.reset()
+    }
+}
+
+test "weak_from_global" {
+    provide { v8.Sys } {
+        with_gc { s =>
+            let global = s.nested { s => v8.Global.new(s, v8.Object.new(s)) }
+            let weak = v8.Weak.from_global(s, global)
+            assert !weak.is_empty()
+            s.nested { s =>
+                let .Some(again) = weak.to_global(s) else { assert false }
+                assert v8.Local.new(s, again).strict_equals(v8.Local.new(s, global))
+                again.reset()
+            }
+            global.reset()
+            s.request_garbage_collection_for_testing()
+            assert weak.is_empty()
+            weak.reset()
+        }
+    }
+}

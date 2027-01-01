@@ -1,0 +1,183 @@
+// Ported from rusty_v8's tests/test_api.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+extern service SnapshotCallbacks {
+    @c_symbol("bv8_test_hello")
+    fn hello() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
+    @c_symbol("bv8_test_hello_external")
+    fn hello_external() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+}
+
+@c_fn("bv8_test_hello")
+pub fn hello_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { s, _args, rv => rv.set(v8.String.new(s, "Hello callback!")) }
+}
+
+const EXTERNAL_VALUE: u64 = 0x1234_5678
+
+@c_fn("bv8_test_hello_external")
+pub fn hello_external_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { s, args, rv =>
+        assert args.length() == 0
+        let .Some(external) = v8.External.try_from(args.data()) else { assert false }
+        assert v8.External.value(external) == EXTERNAL_VALUE
+        assert rv.get(s).is_undefined()
+        rv.set(v8.String.new(s, "Hello callback!"))
+    }
+}
+
+/// Runs `body` in the default context of a new isolate and makes a snapshot of that context.
+fn make_snapshot(params: v8.CreateParams, handling: v8.FunctionCodeHandling, body: (mut v8.Scope<v8.InContext>) -> ()) -> v8.StartupData needs { v8.Sys } {
+    let isolate = v8.Isolate.snapshot_creator(params)
+    isolate.scope { s =>
+        let context = v8.Context.new(s)
+        s.enter(context) { s => body(mut s) }
+        s.set_default_context(context)
+    }
+    let .Some(data) = v8.Isolate.create_blob(move isolate, handling) else { assert false }
+    assert data.bytes.len() > 0
+    assert data.is_valid()
+    data
+}
+
+/// Runs `body` in an isolate that uses a snapshot.
+fn with_snapshot(params: v8.CreateParams, body: (mut v8.Scope<v8.InContext>) -> ()) needs { v8.Sys } {
+    let isolate = v8.Isolate.new(params)
+    defer v8.Isolate.dispose(move isolate)
+    isolate.scope { s =>
+        let context = v8.Context.new(s)
+        s.enter(context) { s => body(mut s) }
+    }
+}
+
+test "snapshot_creator" {
+    provide { v8.Sys } {
+        let first = make_snapshot(.{}, .Clear) { s => assert eval(s, "b = 2 + 3") is .Some(_) }
+
+        // Extend the snapshot.
+        let isolate = v8.Isolate.snapshot_creator(.{ snapshot_blob: .Some(first) })
+        let (isolate_data, context_data) = isolate.scope { s =>
+            let context = v8.Context.new(s)
+            s.set_default_context(context)
+            s.enter(context) { s =>
+                assert eval(s, "a = 1 + 2") is .Some(_)
+                (s.add_isolate_data(v8.Number.new(s, 1.0)), s.add_context_data(context, v8.Number.new(s, 2.0)))
+            }
+        }
+        let second = v8.Isolate.create_blob(move isolate, .Clear).get()?
+        assert second.can_be_rehashed()
+
+        with_snapshot(.{ snapshot_blob: .Some(second) }) { s =>
+            assert is_true(s, "a === 3")
+            assert is_true(s, "b === 5")
+
+            let .Some(data) = s.get_isolate_data_from_snapshot_once(isolate_data) else { assert false }
+            let .Some(number) = v8.Number.try_from(data) else { assert false }
+            assert v8.Number.value(number) == 1.0
+            assert s.get_isolate_data_from_snapshot_once(isolate_data) is .None
+
+            let .Some(data) = s.get_context_data_from_snapshot_once(context_data) else { assert false }
+            assert v8.Private.try_from(data) is .None
+            let .Some(number) = v8.Number.try_from(data) else { assert false }
+            assert v8.Number.value(number) == 2.0
+            assert s.get_context_data_from_snapshot_once(context_data) is .None
+        }
+    }
+}
+
+test "snapshot_creator_multiple_contexts" {
+    provide { v8.Sys } {
+        let isolate = v8.Isolate.snapshot_creator(.{})
+        isolate.scope { s =>
+            let context = v8.Context.new(s)
+            s.enter(context) { s => assert eval(s, "bootstrap = { defaultContextProp: 1 }") is .Some(_) }
+            s.set_default_context(context)
+            let other = v8.Context.new(s)
+            s.enter(other) { s => assert eval(s, "bootstrap = { context0Prop: 2 }") is .Some(_) }
+            assert s.add_context(other) == 0
+        }
+        let first = v8.Isolate.create_blob(move isolate, .Clear).get()?
+
+        let isolate = v8.Isolate.snapshot_creator(.{ snapshot_blob: .Some(first) })
+        isolate.scope { s =>
+            let context = v8.Context.new(s)
+            s.enter(context) { s =>
+                assert is_true(s, "bootstrap.defaultContextProp === 1 && bootstrap.context0Prop === undefined")
+                assert eval(s, "bootstrap.defaultContextProp2 = 3") is .Some(_)
+            }
+            s.set_default_context(context)
+            let other = v8.Context.from_snapshot(s, 0)
+            assert other is .Some(_)
+            if other is .Some(other) {
+                s.enter(other) { s =>
+                    assert is_true(s, "bootstrap.defaultContextProp === undefined && bootstrap.context0Prop === 2")
+                    assert eval(s, "bootstrap.context0Prop2 = 4") is .Some(_)
+                }
+                assert s.add_context(other) == 0
+            }
+        }
+        let second = v8.Isolate.create_blob(move isolate, .Clear).get()?
+
+        let isolate = v8.Isolate.new(.{ snapshot_blob: .Some(second) })
+        defer v8.Isolate.dispose(move isolate)
+        isolate.scope { s =>
+            s.enter(v8.Context.new(s)) { s => assert is_true(s, "JSON.stringify(bootstrap) === '{\"defaultContextProp\":1,\"defaultContextProp2\":3}'") }
+            assert v8.Context.from_snapshot(s, 1) is .None
+            let .Some(other) = v8.Context.from_snapshot(s, 0) else { assert false }
+            s.enter(other) { s => assert is_true(s, "JSON.stringify(bootstrap) === '{\"context0Prop\":2,\"context0Prop2\":4}'") }
+        }
+    }
+}
+
+test "external_references" {
+    provide { v8.Sys, SnapshotCallbacks } {
+        let references: Vec<v8.ExternalReference> = [
+            v8.ExternalReference.function(SnapshotCallbacks.hello()),
+            v8.ExternalReference.function(SnapshotCallbacks.hello_external()),
+            v8.ExternalReference.external(EXTERNAL_VALUE),
+        ]
+        let data = make_snapshot(.{ external_references: references.clone() }, .Clear) { s =>
+            let t = v8.FunctionTemplate.with_options(s, SnapshotCallbacks.hello_external(), .{ data: .Some(v8.External.new(s, EXTERNAL_VALUE).to_value()) })
+            let .Some(f) = v8.FunctionTemplate.get_function(t, s) else { assert false }
+            set_global(s, "F", f)
+            let .Some(g) = v8.Function.new(s, SnapshotCallbacks.hello()) else { assert false }
+            set_global(s, "G", g)
+        }
+        with_snapshot(.{ snapshot_blob: .Some(data), external_references: references }) { s =>
+            assert is_true(s, "F() === 'Hello callback!'")
+            assert is_true(s, "G() === 'Hello callback!'")
+        }
+    }
+}
+
+test "module_snapshot" {
+    provide { v8.Sys, ModuleCallbacks } {
+        let data = make_snapshot(.{}, .Keep) { s =>
+            let module = compile(s, "foo.js", "import 'globalThis.b = 42';\nglobalThis.a = 3")
+            let id = v8.Module.script_id(module)
+            assert id is .Some(_)
+            assert v8.Module.instantiate_module(module, s, ModuleCallbacks.resolve_specifier()) == .Some(true)
+            assert v8.Module.evaluate(module, s) is .Some(_)
+            assert v8.Module.get_status(module) == .Evaluated
+            assert v8.Module.script_id(module) == id
+        }
+        with_snapshot(.{ snapshot_blob: .Some(data) }) { s =>
+            assert is_true(s, "a === 3")
+            assert is_true(s, "b === 42")
+        }
+    }
+}
+
+// Ours.
+test "invalid snapshots and unused creators" {
+    provide { v8.Sys } {
+        assert !v8.StartupData { bytes: [] }.is_valid()
+        assert !v8.StartupData { bytes: Vec.zeroed_u8(4096) }.is_valid()
+        // A creator can also be disposed.
+        let isolate = v8.Isolate.snapshot_creator(.{})
+        isolate.scope { s => assert v8.Integer.new(s, 1).is_int32() }
+        isolate.dispose()
+    }
+}

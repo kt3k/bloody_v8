@@ -1,9 +1,10 @@
 # Design
 
-bloody-v8 gives Blood programs the V8 C++ API, with an API shape close to rusty_v8.
+bloody_v8 gives Blood programs the V8 C++ API, with an API shape close to rusty_v8.
 
-Status: the core and most of the embedding API work on Linux x86-64, with Blood 0.0.28 and
-rusty_v8 158.1.0. Statements marked **[verified]** were tested there. The rest is still a plan.
+Status: milestones 1 to 4 are done, with Blood 0.0.28 and rusty_v8 158.1.0. CI runs the tests on
+Linux x86-64, Linux arm64 and macOS arm64. Statements marked **[verified]** were tested at least on
+Linux x86-64. The rest is still a plan.
 
 ## Goals
 
@@ -20,7 +21,8 @@ Out of scope at first: Windows, the inspector, cppgc, fast API calls, CRDTP and 
 |---|---|
 | `v8` | Safe public API: `Isolate`, `Scope`, `Local<T>`, `Global<T>`, `Context`, ... |
 | `v8.Sys` | `extern service` declarations for the C ABI |
-| `shim.c`, `stubs.c` | Small adapters where Blood cannot call the C ABI directly, and stubs for unused hooks |
+| `shim.c`, `serializer.c` | Adapters where Blood cannot call the C ABI directly |
+| `stubs.c` | Stubs for unused hooks |
 | `librusty_v8.a` | V8 and rusty_v8's `binding.cc` |
 | `libbloody_v8_temporal.a` | Temporal implementation that V8 calls |
 
@@ -34,9 +36,8 @@ The archive is not self-contained. It expects these symbols from the Rust side:
 
 - **`temporal_rs_*` (258 symbols).** They come from the `temporal_capi` crate. `native/temporal`
   builds it as a static library, at the version in rusty_v8's `Cargo.lock`. **[verified]**
-- **About 50 callback hooks** for the inspector, serializer delegates, custom platforms, cppgc and
-  CRDTP. They are aborting stubs. Each one is replaced by a Blood `@c_fn` when its feature is
-  added. No public API may reach a stub.
+- **Callback hooks** for the inspector, custom platforms, cppgc and CRDTP. They are aborting stubs. Each one is replaced when its feature is
+  added, as `serializer.c` did for the serializer delegates. No public API may reach a stub.
 
 The risk is that this ABI is internal to rusty_v8 and changes without notice. We pin an exact
 version, and `tools/gen-sys.py` derives `v8.Sys` from the C++ definitions of that version, so CI
@@ -48,16 +49,15 @@ notices a changed signature. If this becomes a burden, we fork
 Blood has no equivalent of `build.rs`, so V8 cannot be built during `blood build`. Prebuilt
 archives are the only practical default. Blood's `Ffi.archives` downloads them by URL and SHA-256.
 
-It accepts only `.tar.gz` and `.zip`, while rusty_v8 publishes `.a.gz`. Our release workflow
-therefore repackages the archive with `libbloody_v8_temporal.a` and the license files, and uploads it to
+It accepts only `.tar.gz` and `.zip`, while rusty_v8 publishes `.a.gz`. The "Native release"
+workflow therefore repackages the archive with `libbloody_v8_temporal.a` and the license files, and uploads it to
 this repository's GitHub Releases.
 
-Downloads need those releases to be public. The repository is private for now and will be made
-public later. Until then, development and CI fetch the archive with `tools/fetch-v8.sh` into a git-ignored
-`lib/` directory and link it through `lib_dirs`. Switching to `Ffi.archives` is a manifest change
-and must happen before the first release.
+A separate project can add the repository as a Git dependency and link V8 from an empty cache.
+**[verified]** The releases named `native-v*` hold only these archives; they are not versions of the
+package.
 
-Initial targets: `linux-x64`, `linux-arm64` and `macos-arm64`. Building V8 from source in CI can
+Targets: `linux-x64`, `linux-arm64` and `macos-arm64`. Building V8 from source in CI can
 come later, when we need different build flags.
 
 ## Safe API
@@ -119,6 +119,12 @@ checks that the compiler refuses it for the expected reason.
   disposed. **[verified]**
 - **Failures:** operations that can throw return `Option`, as in rusty_v8. `TryCatch` is a closure
   scope. V8 keeps its address, so the shim allocates it on the heap. **[verified]**
+- **`Weak<T>`:** also `linear`. A finalizer is a `@c_fn` that receives a `u64` of the caller's
+  choice. **[verified]**
+- **Snapshots:** `Isolate.create_blob` consumes the isolate. It traps if a `Global` or `Weak`
+  remains, because V8 would abort with a less helpful message.
+- **Serializers:** the delegate is a set of optional `@c_fn`s. Shared buffers and Wasm modules
+  need a `SharedTable`, which several serializers can use. **[verified]**
 - **Raw memory:** no `std.Unsafe`. Blood forbids it in downloaded packages. Pointer reads go
   through the shim or slices.
 
@@ -140,21 +146,22 @@ A Blood trap inside a callback ends the process, as a panic does in rusty_v8. **
 
 ## Milestones
 
-1. **Foundation.** Done on Linux x86-64. Still to do: a release workflow, Linux arm64 and macOS.
+1. **Foundation.** Done: three targets, prebuilt archives and CI.
 2. **Core.** Done: platform, `Isolate`, scopes, `Local`, `Global`, `Context`, `Script`, `TryCatch`,
    primitives and strings, with compile-fail tests for the scope rules.
-3. **Embedding.** Done: `Object`, `Array`, `Function`, templates, callbacks, `Promise`, microtasks
-   and `ArrayBuffer`. Still to do: `External`, accessors, interceptors, backing stores and weak
-   handles.
-4. **Runtime features.** Done: ES modules and synthetic modules. Still to do: dynamic import,
-   snapshots, code cache, serializers and Wasm.
-5. **Tooling.** Inspector, custom platforms, cppgc and fast API calls, as needed.
+3. **Embedding.** Done: `Object`, `Array`, `Function`, templates, callbacks, accessors,
+   interceptors, `Promise`, microtasks, `ArrayBuffer`, backing stores, `External` and weak handles.
+4. **Runtime features.** Done: ES modules, synthetic modules, dynamic import, snapshots, code cache,
+   serializers and Wasm compilation.
+5. **Tooling.** Not started: inspector, custom platforms, cppgc and fast API calls, as needed.
+
+The README lists the smaller gaps.
 
 Each feature brings the matching tests from rusty_v8's `tests/test_api.rs`, under the same names.
 
 ## Versioning
 
-Use rusty_v8's major version, which is Chrome's. Pin one Blood version with `toolchain`. Blood is
+Use rusty_v8's major version, which is Chrome's. The minor and patch versions are our own. Pin one Blood version with `toolchain`. Blood is
 pre-alpha and makes breaking changes, so upgrade Blood and V8 in separate changes.
 
 ## Open questions

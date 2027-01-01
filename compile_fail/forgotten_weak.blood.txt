@@ -1,0 +1,7 @@
+// expect: linear_not_consumed
+namespace compile_fail
+
+pub fn case(s: v8.Scope<v8.InContext>) needs { v8.Sys } {
+    let weak = v8.Weak.new(s, v8.Object.new(s))
+    assert !weak.is_empty()
+}

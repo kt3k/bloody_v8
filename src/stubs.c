@@ -5,7 +5,7 @@
 
 #define STUB(name)                                                 \
   void name(void) {                                                \
-    fprintf(stderr, "bloody-v8: unsupported V8 hook %s\n", #name); \
+    fprintf(stderr, "bloody_v8: unsupported V8 hook %s\n", #name); \
     abort();                                                       \
   }
 

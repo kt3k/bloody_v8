@@ -1,0 +1,7 @@
+// expect: view_escapes
+namespace compile_fail
+
+pub fn case(mut s: v8.Scope<v8.InContext>, weak: v8.Weak<v8.Object>) -> bool needs { v8.Sys } {
+    let kept = s.nested { s => weak.to_local(s) }
+    kept is .Some(_)
+}

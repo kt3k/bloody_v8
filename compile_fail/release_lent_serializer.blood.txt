@@ -1,0 +1,9 @@
+// expect: moved_read_param
+namespace compile_fail
+
+pub fn case(ptr: v8.SerializerPtr, object: v8.Raw) -> i32 needs { v8.Sys } {
+    v8.write_host_object_scope(ptr, object, 0) { _s, _object, w, _data =>
+        let _ = v8.ValueSerializer.release(move w)
+        true
+    }
+}

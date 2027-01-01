@@ -100,6 +100,7 @@ pub fn Scope.set_host_import_module_dynamically_callback<C>(
 /// What `import()` asks for.
 pub struct DynamicImportRequest {
     /// `ScriptOrigin.host_defined_options` of the script or module that contains the `import()`.
+    /// An empty array counts as none.
     host_defined_options: Option<v8.Local<v8.PrimitiveArray>>
     /// `ScriptOrigin.resource_name` of it.
     resource_name: v8.Local<v8.Value>
@@ -128,9 +129,9 @@ pub fn dynamic_import_scope(
     escaping_callback(context, anchor) { s, out => body(mut s, request, mut out) }
 }
 
-/// V8 represents host-defined options as some other value if there are none.
+/// If there are no options, V8 passes an empty array or some other value.
 priv fn primitive_array(options: v8.Raw) -> Option<v8.Raw> needs { v8.Sys } {
-    if v8.Sys.data_is_fixed_array(options) { .Some(options) } else { .None }
+    if v8.Sys.data_is_fixed_array(options) && v8.Sys.fixed_array_length(options) > 0 { .Some(options) } else { .None }
 }
 
 /// `ScriptOrigin.host_defined_options` of the JavaScript that is running.

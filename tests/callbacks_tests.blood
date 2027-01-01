@@ -1,0 +1,345 @@
+// Ported from rusty_v8's tests/test_api.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+extern service IsolateCallbacks {
+    @c_symbol("bv8_test_promise_reject")
+    fn promise_reject() -> std.ffi.CFn<fn(v8.Raw, i32, Option<v8.Raw>) -> ()>
+
+    @c_symbol("bv8_test_promise_reject_no_value")
+    fn promise_reject_no_value() -> std.ffi.CFn<fn(v8.Raw, i32, Option<v8.Raw>) -> ()>
+
+    @c_symbol("bv8_test_promise_hook")
+    fn promise_hook() -> std.ffi.CFn<fn(i32, v8.Raw, v8.Raw) -> ()>
+
+    @c_symbol("bv8_test_dynamic_import_boom")
+    fn dynamic_import_boom() -> std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>
+
+    @c_symbol("bv8_test_dynamic_import_json")
+    fn dynamic_import_json() -> std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>
+
+    @c_symbol("bv8_test_dynamic_import_namespace")
+    fn dynamic_import_namespace() -> std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>
+
+    @c_symbol("bv8_test_resolve_json")
+    fn resolve_json() -> std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>
+
+    @c_symbol("bv8_test_import_meta")
+    fn import_meta() -> std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw) -> ()>
+
+    @c_symbol("bv8_test_message")
+    fn message() -> std.ffi.CFn<fn(v8.Raw, v8.Raw) -> ()>
+
+    @c_symbol("bv8_test_prepare_stack_trace")
+    fn prepare_stack_trace() -> std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>
+
+    @c_symbol("bv8_test_host_options")
+    fn host_options() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+}
+
+@c_fn("bv8_test_promise_reject")
+pub fn promise_reject_impl(promise: v8.Raw, event: i32, value: Option<v8.Raw>) needs { v8.Sys } {
+    v8.promise_reject_scope(promise, event, value) { s, m =>
+        assert m.event == .PromiseRejectWithNoHandler
+        assert v8.Promise.state(m.promise) == .Rejected
+        let .Some(value) = m.value else { assert false }
+        assert value.to_str_lossy(s) == "promise rejected"
+        count(s)
+    }
+}
+
+@c_fn("bv8_test_promise_reject_no_value")
+pub fn promise_reject_no_value_impl(promise: v8.Raw, event: i32, value: Option<v8.Raw>) needs { v8.Sys } {
+    v8.promise_reject_scope(promise, event, value) { s, m =>
+        match m.event {
+            .PromiseHandlerAddedAfterReject => assert m.value is .None
+            .PromiseRejectWithNoHandler => assert m.value is .Some(_)
+            _ => assert false
+        }
+        count(s)
+    }
+}
+
+test "set_promise_reject_callback" {
+    provide { v8.Sys, IsolateCallbacks } {
+        with_context { s =>
+            s.set_promise_reject_callback(IsolateCallbacks.promise_reject())
+            let resolver = v8.PromiseResolver.new(s).get()?
+            assert v8.PromiseResolver.reject(resolver, s, v8.String.new(s, "promise rejected")) == .Some(true)
+            assert calls(s)? == 1
+        }?
+    }
+}
+
+test "promise_reject_callback_no_value" {
+    provide { v8.Sys, IsolateCallbacks } {
+        with_context { s =>
+            s.set_promise_reject_callback(IsolateCallbacks.promise_reject_no_value())
+            assert eval(s, "function kaboom(resolve, reject) { throw new Error('kaboom'); }\nnew Promise(kaboom).then(_ => {});") is .Some(_)
+            assert calls(s)? >= 2
+        }?
+    }
+}
+
+@c_fn("bv8_test_promise_hook")
+pub fn promise_hook_impl(hook_type: i32, promise: v8.Raw, parent: v8.Raw) needs { v8.Sys } {
+    v8.promise_hook_scope(hook_type, promise, parent) { s, hook_type, promise, parent =>
+        if hook_type == .Init {
+            assert v8.Promise.state(promise) == .Pending
+            assert parent.is_undefined() || parent.is_promise()
+            count(s)
+        }
+    }
+}
+
+// Ours.
+test "set_promise_hook" {
+    provide { v8.Sys, IsolateCallbacks } {
+        with_context { s =>
+            s.set_promise_hook(IsolateCallbacks.promise_hook())
+            assert eval(s, "Promise.resolve(1).then(_ => 2)") is .Some(_)
+            assert calls(s)? == 2
+        }?
+    }
+}
+
+@c_fn("bv8_test_dynamic_import_boom")
+pub fn dynamic_import_boom_impl(context: v8.Raw, options: v8.Raw, name: v8.Raw, specifier: v8.Raw, attributes: v8.Raw) -> Option<v8.Raw> needs { v8.Sys } {
+    v8.dynamic_import_scope(context, options, name, specifier, attributes) { s, request, _out =>
+        assert request.specifier.strict_equals(v8.String.new(s, "bar.js"))
+        count(s)
+        s.throw_exception(v8.String.new(s, "boom"))
+    }
+}
+
+test "dynamic_import" {
+    provide { v8.Sys, IsolateCallbacks } {
+        with_context { s =>
+            s.set_host_import_module_dynamically_callback(IsolateCallbacks.dynamic_import_boom())
+            assert eval(s, "(async function () { try { await import('bar.js') } catch (e) { caught = e } })()") is .Some(_)
+            assert calls(s)? == 1
+            s.perform_microtask_checkpoint()
+            assert is_true(s, "caught === 'boom'")
+        }?
+    }
+}
+
+@c_fn("bv8_test_dynamic_import_namespace")
+pub fn dynamic_import_namespace_impl(context: v8.Raw, options: v8.Raw, name: v8.Raw, specifier: v8.Raw, attributes: v8.Raw) -> Option<v8.Raw> needs { v8.Sys } {
+    v8.dynamic_import_scope(context, options, name, specifier, attributes) { s, request, out =>
+        assert request.resource_name.to_str_lossy(s) == "main.js"
+        let .Some(options) = request.host_defined_options else { assert false }
+        assert v8.PrimitiveArray.get(options, s, 0).strict_equals(v8.Number.new(s, 42.5))
+        let value = v8.Object.new(s)
+        let _ = value.set(s, v8.String.new(s, "x"), v8.Integer.new(s, 7))
+        let .Some(resolver) = v8.PromiseResolver.new(s) else { assert false }
+        let _ = v8.PromiseResolver.resolve(resolver, s, value)
+        out.set(v8.PromiseResolver.get_promise(resolver, s))
+    }
+}
+
+fn origin_with_options(s: v8.Scope<v8.InContext>, name: str) -> v8.ScriptOrigin needs { v8.Sys } {
+    let options = v8.PrimitiveArray.new(s, 1)
+    v8.PrimitiveArray.set(options, s, 0, v8.Number.new(s, 42.5))
+    .{ resource_name: v8.String.new(s, name).to_value(), host_defined_options: .Some(options) }
+}
+
+// Ours.
+test "dynamic_import that succeeds" {
+    provide { v8.Sys, IsolateCallbacks } {
+        with_context { s =>
+            s.set_host_import_module_dynamically_callback(IsolateCallbacks.dynamic_import_namespace())
+            let source = v8.Source {
+                source_string: v8.String.new(s, "import('a.js').then(ns => { result = ns.x })")
+                origin: .Some(origin_with_options(s, "main.js"))
+            }
+            let script = v8.ScriptCompiler.compile(s, mut source, .NoCompileOptions).get()?
+            assert v8.Script.run(script, s) is .Some(_)
+            s.perform_microtask_checkpoint()
+            assert is_true(s, "result === 7")
+        }?
+    }
+}
+
+fn attribute(s: v8.Scope<v8.InContext>, attributes: v8.Local<v8.FixedArray>, index: u64) -> str needs { v8.Sys } {
+    let .Some(data) = v8.FixedArray.get(attributes, s, index) else { assert false }
+    let .Some(value) = v8.Value.try_from(data) else { assert false }
+    value.to_str_lossy(s)
+}
+
+@c_fn("bv8_test_resolve_json")
+pub fn resolve_json_impl(context: v8.Raw, specifier: v8.Raw, attributes: v8.Raw, referrer: v8.Raw) -> Option<v8.Raw> needs { v8.Sys } {
+    v8.resolve_module_scope(context, specifier, attributes, referrer) { s, request, out =>
+        // The key, the value and the source offset.
+        let a = request.import_attributes
+        assert v8.FixedArray.length(a) == 3
+        assert attribute(s, a, 0) == "type"
+        assert attribute(s, a, 1) == "json"
+        assert attribute(s, a, 2) == "25"
+        out.set(compile(s, "module.js", "export const a = 'a';"))
+    }
+}
+
+@c_fn("bv8_test_dynamic_import_json")
+pub fn dynamic_import_json_impl(context: v8.Raw, options: v8.Raw, name: v8.Raw, specifier: v8.Raw, attributes: v8.Raw) -> Option<v8.Raw> needs { v8.Sys } {
+    v8.dynamic_import_scope(context, options, name, specifier, attributes) { s, request, _out =>
+        // The key and the value.
+        let a = request.import_attributes
+        assert v8.FixedArray.length(a) == 2
+        assert attribute(s, a, 0) == "type"
+        assert attribute(s, a, 1) == "json"
+        assert request.host_defined_options is .None
+        count(s)
+    }
+}
+
+test "import_attributes" {
+    provide { v8.Sys, IsolateCallbacks } {
+        with_context { s =>
+            s.set_host_import_module_dynamically_callback(IsolateCallbacks.dynamic_import_json())
+            let module = compile(s, "foo.js", "import 'foo.json' with { type: \"json\" };\nimport('foo.json', { with: { type: 'json' } });")
+            assert v8.Module.get_status(module) == .Uninstantiated
+            assert v8.Module.instantiate_module(module, s, IsolateCallbacks.resolve_json()) == .Some(true)
+            assert v8.Module.get_status(module) == .Instantiated
+            assert v8.Module.evaluate(module, s) is .Some(_)
+            assert calls(s)? == 1
+        }?
+    }
+}
+
+@c_fn("bv8_test_import_meta")
+pub fn import_meta_impl(context: v8.Raw, module: v8.Raw, meta: v8.Raw) needs { v8.Sys } {
+    v8.import_meta_scope(context, module, meta) { s, module, meta =>
+        assert v8.Module.is_source_text_module(module)
+        assert meta.create_data_property(s, v8.String.new(s, "foo"), v8.String.new(s, "bar")) == .Some(true)
+        count(s)
+    }
+}
+
+test "set_host_initialize_import_meta_object_callback" {
+    provide { v8.Sys, IsolateCallbacks, ModuleCallbacks } {
+        with_context { s =>
+            s.set_host_initialize_import_meta_object_callback(IsolateCallbacks.import_meta())
+            let module = compile(s, "google.com", "if (import.meta.foo != 'bar') throw 'bad'")
+            assert v8.Module.instantiate_module(module, s, ModuleCallbacks.resolve_boom()) == .Some(true)
+            assert v8.Module.evaluate(module, s) is .Some(_)
+            assert v8.Module.get_status(module) == .Evaluated
+            assert calls(s)? == 1
+        }?
+    }
+}
+
+@c_fn("bv8_test_message")
+pub fn message_impl(message: v8.Raw, exception: v8.Raw) needs { v8.Sys } {
+    v8.message_scope(message, exception) { s, m, e =>
+        assert e.strict_equals(v8.String.new(s, "foo"))
+        assert v8.String.to_str_lossy(v8.Message.get(m, s), s) == "Uncaught foo"
+        assert v8.Message.get_line_number(m, s) == 1
+        assert v8.Message.get_source_line(m, s) is .Some(_)
+        assert v8.Message.get_start_position(m) == 0
+        assert v8.Message.get_end_position(m) == 1
+        assert v8.Message.get_wasm_function_index(m) == -1
+        assert v8.Message.error_level(m) == 8
+        assert v8.Message.get_start_column(m) == 0
+        assert v8.Message.get_end_column(m) == 1
+        assert !v8.Message.is_shared_cross_origin(m)
+        assert !v8.Message.is_opaque(m)
+        let .Some(trace) = v8.Message.get_stack_trace(m, s) else { assert false }
+        assert v8.StackTrace.get_frame_count(trace) == 1
+        let .Some(frame) = v8.StackTrace.get_frame(trace, s, 0) else { assert false }
+        assert v8.StackFrame.get_line_number(frame) == 1
+        assert v8.StackFrame.get_column(frame) == 1
+        assert v8.StackFrame.get_script_id(frame) > 0
+        assert v8.StackFrame.get_script_name(frame, s) is .None
+        assert v8.StackFrame.get_script_name_or_source_url(frame, s) is .None
+        let .Some(source) = v8.StackFrame.get_script_source(frame, s) else { assert false }
+        assert v8.String.to_str_lossy(source, s) == "throw 'foo'"
+        assert v8.StackFrame.get_script_source_mapping_url(frame, s) is .None
+        assert v8.StackFrame.get_function_name(frame, s) is .None
+        assert !v8.StackFrame.is_eval(frame)
+        assert !v8.StackFrame.is_constructor(frame)
+        assert !v8.StackFrame.is_wasm(frame)
+        assert v8.StackFrame.is_user_javascript(frame)
+        count(s)
+    }
+}
+
+test "add_message_listener" {
+    provide { v8.Sys, IsolateCallbacks } {
+        with_context { s =>
+            s.set_capture_stack_trace_for_uncaught_exceptions(true, 32)
+            assert s.add_message_listener(IsolateCallbacks.message())
+            assert eval(s, "throw 'foo'") is .None
+            assert calls(s)? == 1
+        }?
+    }
+}
+
+@c_fn("bv8_test_prepare_stack_trace")
+pub fn prepare_stack_trace_impl(context: v8.Raw, error: v8.Raw, sites: v8.Raw) -> Option<v8.Raw> needs { v8.Sys } {
+    v8.prepare_stack_trace_scope(context, error, sites) { s, error, sites, out =>
+        assert error.to_str_lossy(s) == "Error: boom"
+        set_global(s, "sites", sites)
+        out.set(v8.Integer.new(s, 42).to_value())
+    }
+}
+
+test "prepare_stack_trace_callback" {
+    provide { v8.Sys, IsolateCallbacks } {
+        with_context { s =>
+            s.set_prepare_stack_trace_callback(IsolateCallbacks.prepare_stack_trace())
+            assert is_true(s, "\nfunction g() { throw new Error('boom') }\nfunction f() { g() }\ntry {\n  f()\n} catch (e) {\n  e.stack === 42\n}")
+            assert is_true(s, "sites.map(site => site.getFunctionName() + ':' + site.getLineNumber()).join() === 'g:2,f:3,null:5'")
+        }
+    }
+}
+
+@c_fn("bv8_test_host_options")
+pub fn host_options_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.callback_scope(info) { s, _args, rv =>
+        if s.get_current_host_defined_options() is .Some(options) {
+            rv.set(v8.PrimitiveArray.get(options, s, 0))
+        }
+    }
+}
+
+test "host_defined_options" {
+    provide { v8.Sys, IsolateCallbacks } {
+        with_context { s =>
+            set_global(s, "test", v8.Function.new(s, IsolateCallbacks.host_options()).get()?)
+            let source = v8.Source { source_string: v8.String.new(s, "test()"), origin: .Some(origin_with_options(s, "file.js")) }
+            let script = v8.ScriptCompiler.compile(s, mut source, .EagerCompile).get()?
+            assert v8.Script.run(script, s).get()?.strict_equals(v8.Number.new(s, 42.5))
+            // Ours: a script without options.
+            assert is_true(s, "test() === undefined")
+        }?
+    }
+}
+
+test "clear_kept_objects" {
+    provide { v8.Sys } {
+        with_gc { s =>
+            s.set_microtasks_policy(.Explicit)
+            assert eval(s, "weakrefs = []; for (let i = 0; i < 42424; i++) weakrefs.push(new WeakRef({ i }))") is .Some(_)
+            s.request_garbage_collection_for_testing()
+            assert is_true(s, "weakrefs.every(w => w.deref())")
+            s.clear_kept_objects()
+            s.request_garbage_collection_for_testing()
+            assert is_true(s, "!weakrefs.every(w => w.deref())")
+        }
+    }
+}
+
+// Ported in part: values instead of pointers.
+test "context_embedder_data" {
+    provide { v8.Sys } {
+        with_isolate { s =>
+            let context = v8.Context.new(s)
+            assert v8.Context.get_embedder_data(context, s, 5).is_undefined()
+            v8.Context.set_embedder_data(context, 1, v8.String.new(s, "Bla"))
+            v8.Context.set_embedder_data(context, 2, v8.Number.new(s, 123.456))
+            assert v8.Context.get_embedder_data(context, s, 1).strict_equals(v8.String.new(s, "Bla"))
+            assert v8.Context.get_embedder_data(context, s, 2).strict_equals(v8.Number.new(s, 123.456))
+        }
+    }
+}

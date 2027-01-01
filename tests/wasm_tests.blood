@@ -1,0 +1,195 @@
+// Ported from rusty_v8's tests/test_api.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+extern service WasmCallbacks {
+    @c_symbol("bv8_test_wasm_compiled")
+    fn compiled() -> std.ffi.CFn<fn(u64, Option<v8.Raw>, Option<v8.Raw>) -> ()>
+
+    @c_symbol("bv8_test_wasm_failed")
+    fn failed() -> std.ffi.CFn<fn(u64, Option<v8.Raw>, Option<v8.Raw>) -> ()>
+
+    @c_symbol("bv8_test_wasm_streaming")
+    fn streaming() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+}
+
+/// The smallest module: the magic number and version 1.
+const EMPTY_MODULE: [u8; 8] = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]
+
+/// Calls `pump_message_loop` until `done` returns true.
+fn pump_until(s: v8.Scope<v8.InContext>, done: (v8.Scope<v8.InContext>) -> bool) needs { v8.Sys } {
+    for _ in 0..10_000 {
+        while s.pump_message_loop() {}
+        if done(s) { return }
+        let _ = eval(s, "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1)")
+    }
+    assert false
+}
+
+@c_fn("bv8_test_wasm_compiled")
+pub fn wasm_compiled_impl(data: u64, module: Option<v8.Raw>, error: Option<v8.Raw>) needs { v8.Sys } {
+    v8.wasm_compilation_scope(module, error) { s, module, error =>
+        assert error is .None
+        let .Some(module) = module else { assert false }
+        let compiled = v8.WasmModuleObject.get_compiled_module(module)
+        assert v8.CompiledWasmModule.source_url(compiled) == "https://example.com/test.wasm"
+        assert v8.CompiledWasmModule.get_wire_bytes(compiled) == EMPTY_MODULE.to_vec()
+        compiled.release()
+        // It runs in no context, so it can keep a global but make no object.
+        v8.Global.new(s, module).reset()
+        add_call(data)
+    }
+}
+
+@c_fn("bv8_test_wasm_failed")
+pub fn wasm_failed_impl(data: u64, module: Option<v8.Raw>, error: Option<v8.Raw>) needs { v8.Sys } {
+    v8.wasm_compilation_scope(module, error) { _s, module, error =>
+        assert module is .None
+        let .Some(error) = error else { assert false }
+        assert error.is_native_error()
+        add_call(data)
+    }
+}
+
+/// Keeps the `WasmStreaming` in a hot box, which it puts in the slot that the variable `slot` holds.
+@c_fn("bv8_test_wasm_streaming")
+pub fn wasm_streaming_impl(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.wasm_streaming_scope(info) { s, url, move streaming =>
+        assert url.to_str_lossy(s) == "https://example.com"
+        let .Some(slot) = eval(s, "slot") else { assert false }
+        let .Some(slot) = v8.External.try_from(slot) else { assert false }
+        match std.hot.try_box_new(move streaming) {
+            .Ok(raw) => set_slot(v8.External.value(slot), raw)
+            .Err(w) => {
+                w.release()
+                assert false
+            }
+        }
+    }
+}
+
+fn take_streaming(slot: u64) -> v8.WasmStreaming {
+    let .Some(w) = std.hot.try_box_into_inner<v8.WasmStreaming>(get_slot(slot)) else { assert false }
+    w
+}
+
+test "wasm_module_compilation" {
+    provide { v8.Sys, WasmCallbacks } {
+        with_context { s =>
+            let calls = new_calls()
+            let c = v8.WasmModuleCompilation.new()
+            c.on_bytes_received(EMPTY_MODULE[..3])
+            c.on_bytes_received(EMPTY_MODULE[3..])
+            c.set_url("https://example.com/test.wasm")
+            c.finish(s, WasmCallbacks.compiled(), calls)
+            pump_until(s) { _s => call_count(calls) > 0 }
+            assert call_count(calls) == 1
+
+            // Ours: a failure, and a compilation that is given up.
+            let calls = new_calls()
+            let c = v8.WasmModuleCompilation.new()
+            c.on_bytes_received([1, 2, 3, 4, 5, 6, 7, 8])
+            c.finish(s, WasmCallbacks.failed(), calls)
+            pump_until(s) { _s => call_count(calls) > 0 }
+            let c = v8.WasmModuleCompilation.new()
+            c.on_bytes_received(EMPTY_MODULE[..])
+            c.abort()
+        }
+    }
+}
+
+test "wasm_streaming_callback" {
+    provide { v8.Sys, WasmCallbacks } {
+        with_isolate { s =>
+            s.set_wasm_streaming_callback(WasmCallbacks.streaming())
+            s.enter(v8.Context.new(s)) { s =>
+                let slot = new_slot()
+                set_global(s, "slot", v8.External.new(s, slot))
+                let compile = "result = null; WebAssembly.compileStreaming('https://example.com').then(r => { result = r }, r => { result = r })"
+                assert eval(s, compile) is .Some(_)
+                assert s.has_pending_background_tasks()
+                let w = take_streaming(slot)
+                w.on_bytes_received(s, EMPTY_MODULE[..])
+                w.set_url(s, "https://example2.com")
+                assert is_true(s, "result === null")
+                w.finish(s)
+                pump_until(s) { s => is_true(s, "result !== null") }
+                let .Some(result) = eval(s, "result") else { assert false }
+                let .Some(module) = v8.WasmModuleObject.try_from(result) else { assert false }
+                let compiled = v8.WasmModuleObject.get_compiled_module(module)
+                assert v8.CompiledWasmModule.source_url(compiled) == "https://example2.com"
+                compiled.release()
+
+                assert eval(s, compile) is .Some(_)
+                let w = take_streaming(slot)
+                let exception = v8.Object.new(s) // Can be anything.
+                w.abort(s, .Some(exception.to_value()))
+                pump_until(s) { s => is_true(s, "result !== null") }
+                let .Some(result) = eval(s, "result") else { assert false }
+                assert result.strict_equals(exception)
+            }
+        }
+    }
+}
+
+// Ours.
+test "a WasmStreaming that outlives its isolate" {
+    provide { v8.Sys, WasmCallbacks } {
+        let slot = new_slot()
+        with_isolate { s =>
+            s.set_wasm_streaming_callback(WasmCallbacks.streaming())
+            s.enter(v8.Context.new(s)) { s =>
+                set_global(s, "slot", v8.External.new(s, slot))
+                assert eval(s, "WebAssembly.compileStreaming('https://example.com'); 0") is .Some(_)
+            }
+        }
+        take_streaming(slot).release()
+    }
+}
+
+const FOO_MODULE: [u8; 17] = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x00, 0x07, 0x03, 0x66, 0x6F, 0x6F, 0x62, 0x61, 0x72,
+]
+
+fn compile_wasm(s: v8.Scope<v8.InContext>, bytes: [u8]) -> v8.CompiledWasmModule needs { v8.Sys } {
+    let .Some(module) = v8.WasmModuleObject.compile(s, bytes) else { assert false }
+    v8.WasmModuleObject.get_compiled_module(module)
+}
+
+test "compiled_wasm_module" {
+    provide { v8.Sys } {
+        let isolate = v8.Isolate.new(.{})
+        let compiled = isolate.scope { s =>
+            s.enter(v8.Context.new(s)) { s => compile_wasm(s, FOO_MODULE[..]) }
+        }
+        isolate.dispose()
+        assert compiled.get_wire_bytes() == FOO_MODULE.to_vec()
+        assert compiled.source_url() == "wasm://wasm/a1d4c596"
+
+        with_context { s =>
+            let .Some(module) = v8.WasmModuleObject.from_compiled_module(s, compiled) else { assert false }
+            set_global(s, "module", module)
+            assert is_true(s, "new Uint8Array(WebAssembly.Module.customSections(module, 'foo')[0]).join() === '98,97,114'")
+        }
+        compiled.release()
+    }
+}
+
+// Ours.
+test "Wasm compile errors and memory" {
+    provide { v8.Sys } {
+        with_context { s =>
+            s.try_catch { s, tc =>
+                assert v8.WasmModuleObject.compile(s, [1, 2, 3]) is .None
+                assert tc.has_caught()
+            }
+            let .Some(memory) = eval(s, "memory = new WebAssembly.Memory({ initial: 1, maximum: 2 })") else { assert false }
+            let .Some(memory) = v8.WasmMemoryObject.try_from(memory) else { assert false }
+            let buffer = v8.WasmMemoryObject.buffer(memory, s)
+            assert v8.ArrayBuffer.byte_length(buffer) == 65536
+            assert eval(s, "memory.grow(1)") is .Some(_)
+            assert v8.ArrayBuffer.was_detached(buffer)
+            assert v8.ArrayBuffer.byte_length(v8.WasmMemoryObject.buffer(memory, s)) == 131072
+        }
+    }
+}

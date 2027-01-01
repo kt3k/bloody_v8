@@ -1,0 +1,263 @@
+// Ported from rusty_v8's tests/test_api.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+extern service SerializerCallbacks {
+    @c_symbol("bv8_test_write_host_object")
+    fn write_host_object() -> std.ffi.CFn<fn(v8.SerializerPtr, v8.Raw, u64) -> i32>
+
+    @c_symbol("bv8_test_refuse_host_object")
+    fn refuse_host_object() -> std.ffi.CFn<fn(v8.SerializerPtr, v8.Raw, u64) -> i32>
+
+    @c_symbol("bv8_test_is_host_object")
+    fn is_host_object() -> std.ffi.CFn<fn(v8.SerializerPtr, v8.Raw, u64) -> i32>
+
+    @c_symbol("bv8_test_read_host_object")
+    fn read_host_object() -> std.ffi.CFn<fn(v8.DeserializerPtr, u64) -> Option<v8.Raw>>
+
+    @c_symbol("bv8_test_data_clone_error")
+    fn data_clone_error() -> std.ffi.CFn<fn(v8.Raw) -> ()>
+}
+
+@c_fn("bv8_test_write_host_object")
+pub fn write_host_object_impl(w: v8.SerializerPtr, object: v8.Raw, data: u64) -> i32 needs { v8.Sys } {
+    v8.write_host_object_scope(w, object, data) { s, object, w, data =>
+        assert data == 77
+        let .Some(value) = object.get(s, v8.String.new(s, "hostObject")) else { return false }
+        w.write_uint32(value.uint32_value(s) ?? 0)
+        true
+    }
+}
+
+@c_fn("bv8_test_refuse_host_object")
+pub fn refuse_host_object_impl(w: v8.SerializerPtr, object: v8.Raw, data: u64) -> i32 needs { v8.Sys } {
+    v8.write_host_object_scope(w, object, data) { _s, _object, _w, _data => false }
+}
+
+/// Objects with the property `hostObject` are host objects, and `throws` makes this throw.
+@c_fn("bv8_test_is_host_object")
+pub fn is_host_object_impl(w: v8.SerializerPtr, object: v8.Raw, data: u64) -> i32 needs { v8.Sys } {
+    v8.is_host_object_scope(w, object, data) { s, object, _data =>
+        if object.has(s, v8.String.new(s, "throws")) == .Some(true) {
+            s.throw_exception(v8.String.new(s, "is_host_object"))
+        }
+        object.has(s, v8.String.new(s, "hostObject")) == .Some(true)
+    }
+}
+
+@c_fn("bv8_test_read_host_object")
+pub fn read_host_object_impl(r: v8.DeserializerPtr, data: u64) -> Option<v8.Raw> needs { v8.Sys } {
+    v8.read_host_object_scope(r, data) { s, r, data, out =>
+        assert data == 78
+        let .Some(value) = r.read_uint32() else { return }
+        let o = v8.Object.new(s)
+        let _ = o.set(s, v8.String.new(s, "readHostObject"), v8.Integer.new_from_unsigned(s, value))
+        out.set(o)
+    }
+}
+
+@c_fn("bv8_test_data_clone_error")
+pub fn data_clone_error_impl(message: v8.Raw) needs { v8.Sys } {
+    v8.data_clone_error_scope(message) { s, message => s.throw_exception(v8.type_error(s, message)) }
+}
+
+test "value_serializer_and_deserializer" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let w = v8.ValueSerializer.new(s, .{})
+            w.write_header()
+            w.write_double(55.44)
+            w.write_uint32(22)
+            // Ours: the rest.
+            w.write_uint64(1 << 40)
+            w.write_raw_bytes([1, 2, 3])
+            let bytes = w.release()
+
+            let r = v8.ValueDeserializer.new(s, bytes, .{})
+            assert r.read_header(s) == .Some(true)
+            assert r.get_wire_format_version() >= 15
+            assert r.read_double() == .Some(55.44)
+            assert r.read_uint32() == .Some(22)
+            assert r.read_uint64() == .Some(1 << 40)
+            let raw: [u8; 3] = [0; 3]
+            assert r.read_raw_bytes(mut raw)
+            assert raw == [1, 2, 3]
+            assert !r.read_raw_bytes(mut raw)
+            assert r.read_uint32() is .None
+            assert r.read_uint64() is .None
+            assert r.read_double() is .None
+            r.release()
+        }
+    }
+}
+
+test "value_serializer_and_deserializer_array_buffers" {
+    provide { v8.Sys } {
+        let table = v8.SharedTable.new()
+        let first = v8.Isolate.new(.{})
+        let second = v8.Isolate.new(.{})
+        let bytes = first.scope { s =>
+            s.enter(v8.Context.new(s)) { s =>
+                let .Some(value) = eval(s, "sab = new SharedArrayBuffer(10); arr = new Int8Array(sab); arr[3] = 4; [sab, sab]") else { assert false }
+                let w = v8.ValueSerializer.with_shared_table(s, table, .{})
+                assert w.write_value(s, value) == .Some(true)
+                w.release()
+            }
+        }
+        second.scope { s =>
+            s.enter(v8.Context.new(s)) { s =>
+                let r = v8.ValueDeserializer.with_shared_table(s, bytes, table, .{})
+                let value = r.read_value(s)
+                r.release()
+                let .Some(value) = value else { assert false }
+                set_global(s, "objects", value)
+                assert is_true(s, "new Int8Array(objects[0]).toString() === '0,0,0,4,0,0,0,0,0,0'")
+                assert eval(s, "new Int8Array(objects[0])[4] = 5") is .Some(_)
+            }
+        }
+        // Both isolates use the same memory.
+        first.scope { s =>
+            s.enter(v8.Context.new(s)) { s =>
+                let r = v8.ValueDeserializer.with_shared_table(s, bytes, table, .{})
+                let value = r.read_value(s)
+                r.release()
+                let .Some(value) = value else { assert false }
+                set_global(s, "objects", value)
+                assert is_true(s, "new Int8Array(objects[1])[4] === 5")
+            }
+        }
+        table.release()
+        first.dispose()
+        second.dispose()
+    }
+}
+
+const OBJECTS: str = "[undefined, true, false, null, 33, 44.444, 99999.55434344, 'test', new String('test'), [1, 2, 3], { a: 'tt', add: 'tsqqqss' }, new Date(5), new Map([[1, 2]]), 2n ** 70n]"
+
+test "value_serializer_and_deserializer_js_objects" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let .Some(value) = eval(s, OBJECTS) else { assert false }
+            let w = v8.ValueSerializer.new(s, .{})
+            w.write_header()
+            assert w.write_value(s, value) == .Some(true)
+            let bytes = w.release()
+            let r = v8.ValueDeserializer.new(s, bytes, .{})
+            assert r.read_header(s) == .Some(true)
+            let copy = r.read_value(s)
+            r.release()
+            let .Some(copy) = copy else { assert false }
+            assert !copy.strict_equals(value)
+            set_global(s, "value", value)
+            set_global(s, "copy", copy)
+            assert eval(s, "show = a => a.map(x => typeof x === 'bigint' ? String(x) : x instanceof Map ? [...x] : x === undefined ? 'undefined' : x)") is .Some(_)
+            assert is_true(s, "JSON.stringify(show(value)) === JSON.stringify(show(copy))")
+            assert is_true(s, "copy[11] instanceof Date && copy[8] instanceof String")
+        }
+    }
+}
+
+/// The exception that writing the value of `code` throws.
+fn failure(mut s: v8.Scope<v8.InContext>, code: str, options: v8.ValueSerializerOptions) -> str needs { v8.Sys } {
+    let .Some(value) = eval(s, code) else { assert false }
+    s.try_catch { s, tc =>
+        let w = v8.ValueSerializer.new(s, options)
+        assert w.write_value(s, value) is .None
+        let _ = w.release()
+        let .Some(exception) = tc.exception(s) else { assert false }
+        assert tc.message(s) is .Some(_)
+        exception.to_str_lossy(s)
+    }
+}
+
+test "value_serializer_not_implemented" {
+    provide { v8.Sys, SerializerCallbacks } {
+        with_context { s =>
+            let sab = "new SharedArrayBuffer(10)"
+            assert failure(mut s, sab, .{}) == "Error: #<SharedArrayBuffer> could not be cloned."
+            // Ours: other values and callbacks.
+            assert failure(mut s, "() => 1", .{}) == "Error: () => 1 could not be cloned."
+            let wasm = "new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]))"
+            assert failure(mut s, wasm, .{}) == "Error: #<Module> could not be cloned."
+            assert failure(mut s, sab, .{ throw_data_clone_error: .Some(SerializerCallbacks.data_clone_error()) }) == "TypeError: #<SharedArrayBuffer> could not be cloned."
+            let is_host = SerializerCallbacks.is_host_object()
+            assert failure(mut s, "({ hostObject: 1 })", .{ is_host_object: .Some(is_host) }) == "Error: Host object could not be cloned."
+            assert failure(mut s, "({ hostObject: 1 })", .{ is_host_object: .Some(is_host), write_host_object: .Some(SerializerCallbacks.refuse_host_object()) }) == "Error: Host object could not be cloned."
+            assert failure(mut s, "({ throws: 1 })", .{ is_host_object: .Some(is_host) }) == "is_host_object"
+        }
+    }
+}
+
+// Ours.
+test "host objects" {
+    provide { v8.Sys, SerializerCallbacks } {
+        with_context { s =>
+            let .Some(value) = eval(s, "[{ hostObject: 123 }, { other: 1 }]") else { assert false }
+            let w = v8.ValueSerializer.new(s, .{
+                is_host_object: .Some(SerializerCallbacks.is_host_object())
+                write_host_object: .Some(SerializerCallbacks.write_host_object())
+                data: 77
+            })
+            assert w.write_value(s, value) == .Some(true)
+            let bytes = w.release()
+            let r = v8.ValueDeserializer.new(s, bytes, .{ read_host_object: .Some(SerializerCallbacks.read_host_object()), data: 78 })
+            let copy = r.read_value(s)
+            r.release()
+            let .Some(copy) = copy else { assert false }
+            set_global(s, "copy", copy)
+            assert is_true(s, "JSON.stringify(copy) === '[{\"readHostObject\":123},{\"other\":1}]'")
+        }
+    }
+}
+
+// Ours.
+test "transferred buffers and bad data" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let buffer = v8.ArrayBuffer.new(s, 4)
+            let w = v8.ValueSerializer.new(s, .{})
+            w.transfer_array_buffer(7, buffer)
+            assert w.write_value(s, buffer) == .Some(true)
+            let bytes = w.release()
+            let r = v8.ValueDeserializer.new(s, bytes, .{})
+            r.transfer_array_buffer(7, buffer)
+            let same = r.read_value(s)
+            r.release()
+            let .Some(same) = same else { assert false }
+            assert same.strict_equals(buffer)
+
+            s.try_catch { s, tc =>
+                // No buffer has this identifier here.
+                let r = v8.ValueDeserializer.new(s, bytes, .{})
+                assert r.read_value(s) is .None
+                r.release()
+                assert tc.has_caught()
+            }
+        }
+    }
+}
+
+// Ours.
+test "compiled Wasm modules in a table" {
+    provide { v8.Sys } {
+        let table = v8.SharedTable.new()
+        with_context { s =>
+            let .Some(value) = eval(s, "new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]))") else { assert false }
+            let w = v8.ValueSerializer.with_shared_table(s, table, .{})
+            assert w.write_value(s, value) == .Some(true)
+            let bytes = w.release()
+            let r = v8.ValueDeserializer.with_shared_table(s, bytes, table, .{})
+            let copy = r.read_value(s)
+            r.release()
+            let .Some(copy) = copy else { assert false }
+            assert copy.is_wasm_module_object()
+            s.try_catch { s, tc =>
+                let r = v8.ValueDeserializer.new(s, bytes, .{})
+                assert r.read_value(s) is .None
+                r.release()
+                assert tc.has_caught()
+            }
+        }
+        table.release()
+    }
+}

@@ -1,0 +1,8 @@
+// expect: view_escapes
+namespace compile_fail
+
+pub fn case(module: Option<v8.Raw>, error: Option<v8.Raw>) -> bool needs { v8.Sys } {
+    let kept: Option<v8.Local<v8.WasmModuleObject>> = .None
+    v8.wasm_compilation_scope(module, error) { _s, module, _error => kept = module }
+    kept is .Some(_)
+}

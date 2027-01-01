@@ -1,0 +1,167 @@
+// Ported from rusty_v8's tests/test_api.rs.
+// Copyright 2019-2021 the Deno authors. All rights reserved. MIT license.
+namespace v8_tests
+
+fn source(s: v8.Scope<v8.InContext>, code: str) -> v8.Source needs { v8.Sys } {
+    .{ source_string: v8.String.new(s, code) }
+}
+
+/// Runs `body` in a new context and returns the code cache that it makes.
+fn make_cache(body: (mut v8.Scope<v8.InContext>) -> Option<Vec<u8>>) -> Option<Vec<u8>> needs { v8.Sys } {
+    let isolate = v8.Isolate.new(.{})
+    defer v8.Isolate.dispose(move isolate)
+    isolate.scope { s =>
+        let context = v8.Context.new(s)
+        s.enter(context) { s => body(mut s) }
+    }
+}
+
+test "code_cache" {
+    provide { v8.Sys, ModuleCallbacks } {
+        let code = "export const hello = 'world';"
+        let cache = make_cache { s => v8.UnboundModuleScript.create_code_cache(v8.Module.get_unbound_module_script(compile(s, "a.js", code), s)) }.get()?
+        with_context { s =>
+            let src = source(s, code)
+            src.cached_data = .Some(cache.clone())
+            let module = v8.ScriptCompiler.compile_module(s, mut src, .ConsumeCodeCache).get()?
+            assert !src.cached_data_rejected
+            assert v8.Module.instantiate_module(module, s, ModuleCallbacks.resolve_boom()) == .Some(true)
+            assert v8.Module.evaluate(module, s) is .Some(_)
+            let value = v8.Module.get_module_namespace(module, s).get(s, v8.String.new(s, "hello")).get()?
+            assert value.strict_equals(v8.String.new(s, "world"))
+        }?
+    }
+}
+
+test "code_cache_script" {
+    provide { v8.Sys } {
+        let cache = make_cache { s =>
+            let src = source(s, "1 + 1")
+            let .Some(script) = v8.ScriptCompiler.compile_unbound_script(s, mut src, .EagerCompile) else { return .None }
+            v8.UnboundScript.create_code_cache(script)
+        }.get()?
+        with_context { s =>
+            let src = source(s, "1 + 1")
+            src.cached_data = .Some(cache.clone())
+            let script = v8.ScriptCompiler.compile(s, mut src, .ConsumeCodeCache).get()?
+            assert !src.cached_data_rejected
+            assert v8.Script.run(script, s).get()?.strict_equals(v8.Integer.new(s, 2))
+        }?
+    }
+}
+
+test "function_code_cache" {
+    provide { v8.Sys } {
+        let code = "return word.split('').reverse().join('');"
+        let cache = make_cache { s =>
+            let src = source(s, code)
+            let .Some(f) = v8.ScriptCompiler.compile_function(s, mut src, [v8.String.new(s, "word")], [], .EagerCompile) else { return .None }
+            v8.Function.create_code_cache(f)
+        }.get()?
+        with_context { s =>
+            let src = source(s, code)
+            src.cached_data = .Some(cache.clone())
+            let f = v8.ScriptCompiler.compile_function(s, mut src, [v8.String.new(s, "word")], [], .ConsumeCodeCache).get()?
+            assert !src.cached_data_rejected
+            let result = v8.Function.call(f, s, v8.undefined(s), [v8.String.new(s, "input").to_value()]).get()?
+            assert result.strict_equals(v8.String.new(s, "tupni"))
+        }?
+    }
+}
+
+// Ours.
+test "a code cache for another source is rejected" {
+    provide { v8.Sys } {
+        let cache = make_cache { s =>
+            let src = source(s, "1 + 1")
+            let .Some(script) = v8.ScriptCompiler.compile_unbound_script(s, mut src, .EagerCompile) else { return .None }
+            v8.UnboundScript.create_code_cache(script)
+        }.get()?
+        with_context { s =>
+            // Different sources, because V8 does not look at the cache for one that it just compiled.
+            let cases: Vec<(Vec<u8>, str)> = [(cache.clone(), "1 + 1 + 1"), (std.bytes.of_str("not a cache"), "2 + 1")]
+            for (bytes, code) in cases {
+                let src = source(s, code)
+                src.cached_data = .Some(bytes.clone())
+                let script = v8.ScriptCompiler.compile(s, mut src, .ConsumeCodeCache).get()?
+                assert src.cached_data_rejected
+                assert v8.Script.run(script, s).get()?.strict_equals(v8.Integer.new(s, 3))
+            }
+            assert v8.ScriptCompiler.cached_data_version_tag() != 0
+        }?
+    }
+}
+
+test "eager_compile_script" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let src = source(s, "1 + 1")
+            let script = v8.ScriptCompiler.compile(s, mut src, .EagerCompile).get()?
+            assert v8.Script.run(script, s).get()?.strict_equals(v8.Integer.new(s, 2))
+        }?
+    }
+}
+
+test "compile_function" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let extension = v8.Object.new(s)
+            assert extension.set(s, v8.String.new(s, "y"), v8.Integer.new(s, 1337)) == .Some(true)
+            let src = source(s, "return x * y")
+            let f = v8.ScriptCompiler.compile_function(s, mut src, [v8.String.new(s, "x")], [extension], .NoCompileOptions).get()?
+            let result = v8.Function.call(f, s, v8.undefined(s), [v8.Integer.new(s, 42).to_value()]).get()?
+            assert result.strict_equals(v8.Integer.new(s, 42 * 1337))
+        }?
+    }
+}
+
+test "script_compiler_source" {
+    provide { v8.Sys } {
+        with_context { s =>
+            let src = source(s, "1+2")
+            src.origin = .Some(.{ resource_name: v8.String.new(s, "foo.js").to_value() })
+            assert v8.ScriptCompiler.compile_module(s, mut src, .NoCompileOptions) is .Some(_)
+            assert !src.cached_data_rejected
+        }
+    }
+}
+
+test "module_has_top_level_await" {
+    provide { v8.Sys, ModuleCallbacks } {
+        with_context { s =>
+            let module = compile(s, "foo.js", "await Promise.resolve();")
+            assert v8.Module.get_status(module) == .Uninstantiated
+            assert v8.Module.has_top_level_await(module)
+
+            // The graph of a module that imports one is asynchronous, but not the module itself.
+            let importer = compile(s, "foo.js", "import \"await Promise.resolve();\";")
+            assert !v8.Module.has_top_level_await(importer)
+            assert v8.Module.instantiate_module(importer, s, ModuleCallbacks.resolve_specifier()) == .Some(true)
+            assert v8.Module.is_graph_async(importer)
+            assert !v8.Module.has_top_level_await(importer)
+        }
+    }
+}
+
+test "module_stalled_top_level_await" {
+    provide { v8.Sys, ModuleCallbacks } {
+        with_context { s =>
+            let code = "await new Promise((_resolve, _reject) => {});"
+            let module = compile(s, "foo.js", code)
+            assert v8.Module.instantiate_module(module, s, ModuleCallbacks.resolve_specifier()) == .Some(true)
+            assert v8.Module.is_graph_async(module)
+            let promise = v8.Promise.try_from(v8.Module.evaluate(module, s).get()?).get()?
+            assert v8.Module.get_status(module) == .Evaluated
+            s.perform_microtask_checkpoint()
+            assert v8.Promise.state(promise) == .Pending
+
+            let stalled = v8.Module.get_stalled_top_level_awaits(module, s)
+            assert stalled.len() == 1
+            let message = stalled[0].message
+            assert v8.String.to_str_lossy(v8.Message.get(message, s), s) == "Top-level await promise never resolved"
+            assert v8.Message.get_line_number(message, s) == 1
+            assert v8.Message.get_script_resource_name(message, s).to_str_lossy(s) == "foo.js"
+            assert v8.Message.get_source_line(message, s).get()?.to_str_lossy(s) == code
+        }?
+    }
+}

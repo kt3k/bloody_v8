@@ -1,0 +1,7 @@
+// expect: linear_not_consumed
+namespace compile_fail
+
+pub fn case(s: v8.Scope<v8.InContext>) needs { v8.Sys } {
+    let w = v8.ValueSerializer.new(s, .{})
+    w.write_header()
+}

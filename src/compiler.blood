@@ -23,7 +23,8 @@ pub struct Source {
     /// A code cache. V8 rejects it if it is for another source or version of V8. But V8 does not
     /// detect every change to the bytes, so never use a cache that someone else could have altered.
     cached_data: Option<Vec<u8>> = .None
-    /// Whether the last compilation rejected `cached_data`.
+    /// Whether the last compilation rejected `cached_data`. This is false if V8 did not need the
+    /// cache because it compiled the same source before.
     cached_data_rejected: bool = false
 }
 

@@ -3,8 +3,8 @@ namespace v8
 
 /// A handle that becomes empty when V8 collects the object.
 ///
-/// It is linear: end it with `Weak.release`, before or after you dispose its isolate. Keep it on the
-/// thread of its isolate. V8 calls no finalizer after the release.
+/// It is linear: end it with `Weak.reset`, before or after you dispose its isolate. Keep it on the
+/// thread of its isolate. V8 calls no finalizer after the reset.
 pub linear struct Weak<T> { priv ptr: v8.WeakPtr, priv marker: Option<T> }
 
 priv fn Weak.make<T, C>(
@@ -37,7 +37,7 @@ pub fn Weak.with_finalizer<T, C>(s: v8.Scope<C>, handle: v8.Local<T>, finalizer:
 }
 
 /// Like `Weak.with_finalizer`, but the call comes at the latest when the isolate is disposed. So the
-/// finalizer cannot use the isolate. It can still not come after `Weak.release`.
+/// finalizer cannot use the isolate. It can still not come after `Weak.reset`.
 pub fn Weak.with_guaranteed_finalizer<T, C>(s: v8.Scope<C>, handle: v8.Local<T>, finalizer: std.ffi.CFn<fn(u64) -> ()>, data: u64) -> v8.Weak<T> needs { v8.Sys } {
     Weak.make(s, handle.raw, .None, .Some(finalizer), data)
 }
@@ -63,7 +63,7 @@ pub fn Weak.to_global<T, C>(w: v8.Weak<T>, s: v8.Scope<C>) -> Option<v8.Global<T
 }
 
 /// Ends the handle. Its finalizer will not be called.
-pub fn Weak.release<T>(move w: v8.Weak<T>) needs { v8.Sys } {
+pub fn Weak.reset<T>(move w: v8.Weak<T>) needs { v8.Sys } {
     let v8.Weak { ptr, .. } = move w
     v8.Sys.bv8_weak_release(ptr)
 }

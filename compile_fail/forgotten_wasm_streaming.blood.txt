@@ -1,0 +1,8 @@
+// expect: linear_not_consumed
+namespace compile_fail
+
+pub fn case(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
+    v8.wasm_streaming_scope(info) { s, _source, move streaming =>
+        streaming.on_bytes_received(s, [0])
+    }
+}

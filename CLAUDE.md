@@ -1,4 +1,4 @@
-# bloody-v8
+# bloody_v8
 
 V8 bindings for the [Blood](https://github.com/anomalyco/blood) language, modeled on
 [rusty_v8](https://github.com/denoland/rusty_v8). Read [docs/design.md](docs/design.md) first.

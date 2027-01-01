@@ -4,6 +4,7 @@
 /// makes the archives.
 Package {
     name: "v8"
+    version: "158.0.0"
     caps: []
     test_caps: []
     ffi: Ffi {

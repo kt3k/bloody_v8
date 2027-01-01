@@ -1,0 +1,8 @@
+// expect: closure
+namespace compile_fail
+
+pub fn case(move isolate: v8.Isolate) needs { v8.Sys } {
+    isolate.scope { _s =>
+        let _ = v8.Isolate.create_blob(move isolate, .Clear)
+    }
+}

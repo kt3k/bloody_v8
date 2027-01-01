@@ -1,10 +1,24 @@
-# bloody-v8
+# bloody_v8
 
 V8 bindings for the [Blood](https://github.com/anomalyco/blood) language, modeled on
 [rusty_v8](https://github.com/denoland/rusty_v8).
 
-This is an early version. It runs on Linux x86-64 only, and the API will change. It is not
-packaged for use as a downloaded dependency yet.
+This is an early version, and the API will change. It runs on Linux x86-64, Linux arm64 and macOS
+arm64, with V8 15.8.
+
+## Install
+
+You need Blood 0.0.28 and a C compiler that Blood can use. There is no version tag yet, so choose a
+commit. The package is named `v8`, unlike the repository:
+
+```sh
+blood pkg add github:kt3k/bloody_v8@<commit> --name=v8 --allow-ffi
+```
+
+The first build downloads V8 as a static library and checks its SHA-256. You do not need to build
+V8.
+
+## Example
 
 ```blood
 let isolate = v8.Isolate.new(.{})
@@ -24,7 +38,7 @@ JavaScript calls.
 
 ## Differences from rusty_v8
 
-| rusty_v8 | bloody-v8 |
+| rusty_v8 | bloody_v8 |
 |---|---|
 | `v8::scope!(let scope, isolate)` | `isolate.scope { s => ... }`, `s.nested { s => ... }` |
 | `ContextScope::new(scope, context)` | `s.enter(context) { s => ... }` |
@@ -42,22 +56,39 @@ while an inner scope is open. [compile_fail](compile_fail) has a program for eac
 A callback receives a raw `v8.FunctionCallbackInfo`. Pass it to `v8.callback_scope` before the
 callback returns and do not keep it: the compiler cannot check that part.
 
-Not bound yet: external strings, property interceptors and accessors, backing stores, snapshots,
-code cache, dynamic import, weak handles, serializers, Wasm streaming, and the inspector.
+### What is missing
+
+- The inspector, CRDTP, custom platforms, cppgc and fast API calls.
+- Isolates on several threads: `Locker`, `Unlocker`, `SharedIsolate`, isolate groups and requested
+  interrupts.
+- Heap limits beyond a total size, GC and near-heap-limit callbacks, heap statistics, heap snapshots
+  and the out-of-memory and fatal error handlers.
+- External strings, `Eternal`, `TracedReference`, `DictionaryTemplate` and string value views.
+- Separate microtask queues, and promise hooks of one context.
+- Isolate and context slots, and aligned pointers in internal fields. Use `v8.External` or embedder
+  data.
+- Control of `eval`, `Atomics.wait` and Wasm code generation.
+- The script origin of a function, source map URLs of scripts, the Wasm module cache, source-phase imports and
+  compile hints.
+- ICU settings such as the default locale.
+- Windows.
+
+Memory of array buffers and backing stores is copied in and out, never lent as a slice.
 
 ## Development
 
-You need Blood 0.0.28, Clang 16 or newer, Cargo and Python 3.
+You need Blood 0.0.28, Clang 16 or newer and Python 3.
 
 ```sh
-tools/fetch-v8.sh             # downloads V8 and builds the Temporal library into lib/
-blood test
+blood test                    # downloads V8 the first time
 tools/check-compile-fail.py
 blood run hello.main
 ```
 
 `src/sys.blood` is generated from rusty_v8's `src/binding.cc`. To bind another function, add its
 name to `tools/gen-sys.py` and run the script.
+
+To update V8, run the "Native release" workflow and copy its URLs and checksums to `package.blood`.
 
 [docs/design.md](docs/design.md) explains the design. Tests ported from rusty_v8 keep its names, so
 you can compare them with its `tests/test_api.rs`.

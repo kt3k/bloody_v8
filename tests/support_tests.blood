@@ -35,3 +35,15 @@ pub fn set_global<T: v8.IsValue>(s: v8.Scope<v8.InContext>, name: str, value: v8
     let global = v8.Context.global(s.get_current_context(), s)
     assert global.set(s, v8.String.new(s, name), value) == .Some(true)
 }
+
+/// Compiles a module named `name`.
+pub fn compile(s: v8.Scope<v8.InContext>, name: str, code: str) -> v8.Local<v8.Module> needs { v8.Sys } {
+    let .Some(module) = v8.compile_module(s, v8.String.new(s, code), v8.String.new(s, name)) else { assert false }
+    module
+}
+
+/// Like `with_context`, with garbage collection on demand.
+pub fn with_gc(body: (mut v8.Scope<v8.InContext>) -> () fails E) needs { v8.Sys } fails E {
+    let _ = v8.set_flags_from_string("--expose_gc")
+    with_context(body)?
+}

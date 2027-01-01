@@ -1,0 +1,8 @@
+// expect: view_escapes
+namespace compile_fail
+
+pub fn case(promise: v8.Raw, value: Option<v8.Raw>) -> bool needs { v8.Sys } {
+    let kept: Option<v8.Local<v8.Promise>> = .None
+    v8.promise_reject_scope(promise, 0, value) { _s, m => kept = .Some(m.promise) }
+    kept is .Some(_)
+}

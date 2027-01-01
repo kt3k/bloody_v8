@@ -1,0 +1,7 @@
+// expect: view_escapes
+namespace compile_fail
+
+pub fn case(mut s: v8.Scope<v8.InContext>) needs { v8.Sys } {
+    let w = s.nested { s => v8.ValueSerializer.new(s, .{}) }
+    let _ = w.release()
+}

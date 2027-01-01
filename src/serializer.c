@@ -210,16 +210,18 @@ int v8__ValueSerializer__Delegate__WriteHostObject(Serializer *self, Isolate *is
   return NOTHING;
 }
 
-/* If this returns false, V8 throws. */
+/* If this or the next one returns false without an exception, V8 leaves a hole in the stream. */
 bool v8__ValueSerializer__Delegate__GetSharedArrayBufferId(Serializer *self, Isolate *isolate,
                                                            Handle buffer, uint32_t *result) {
   (void)isolate;
-  if (!self->table) return false;
+  if (!self->table) {
+    throw_clone_error(self, "#<SharedArrayBuffer> could not be cloned.");
+    return false;
+  }
   *result = table_add_store(self->table, v8__SharedArrayBuffer__GetBackingStore(buffer));
   return true;
 }
 
-/* If this returns false without an exception, V8 leaves a hole in the stream. */
 bool v8__ValueSerializer__Delegate__GetWasmModuleTransferId(Serializer *self, Isolate *isolate,
                                                             Handle module, uint32_t *result) {
   (void)isolate;

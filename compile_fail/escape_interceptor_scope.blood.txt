@@ -1,0 +1,11 @@
+// expect: view_escapes
+namespace compile_fail
+
+pub fn case(key: v8.Raw, info: v8.PropertyCallbackInfo) -> bool needs { v8.Sys } {
+    let kept: Option<v8.Local<v8.Name>> = .None
+    let _ = v8.named_property_scope(key, info) { _s, key, _args, _rv =>
+        kept = .Some(key)
+        .No
+    }
+    kept is .Some(_)
+}
