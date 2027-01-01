@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Fetches the pinned V8 archive and builds the Temporal library into lib/.
+# Fetches the pinned V8 archive and builds the Temporal library into lib/, for a native release.
+# Users of the package do not need this: `package.blood` names the released archives.
 #
 # Needs curl, gzip, sha256sum or shasum, and cargo.
 set -euo pipefail
@@ -13,6 +14,15 @@ case "$(uname -s)-$(uname -m)" in
   Linux-x86_64)
     target=x86_64-unknown-linux-gnu
     sha256=c5182b69b5530da17d086a99deb595509af439cc26cc3612713087ebd75b7894
+    ;;
+  Linux-aarch64)
+    target=aarch64-unknown-linux-gnu
+    sha256=cba08428385cbcd7f62e0ebd47646a65656372d6e762356f7212cb0d5dfafbe7
+    ;;
+  Darwin-arm64)
+    target=aarch64-apple-darwin
+    sha256=f122dc10a7007ed2f7473c3f99abef18d728f78b12bbc110ebf3254bd5d21985
+    export MACOSX_DEPLOYMENT_TARGET=11.0
     ;;
   *)
     echo "unsupported host: $(uname -s) $(uname -m)" >&2
