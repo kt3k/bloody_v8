@@ -56,6 +56,9 @@ uint64_t bv8_raw_view_data(Handle view) {
   return data ? (uintptr_t)data + v8__ArrayBufferView__ByteOffset(view) : 0;
 }
 
+/* `view` is a `ValueView` of strings.c. */
+uint64_t bv8_raw_value_view_data(const uint64_t *view) { return view[1]; }
+
 Handle bv8_raw_string_one_byte(Isolate *isolate, uint64_t address, size_t length,
                                void (*destructor)(uint8_t *, size_t)) {
   return v8__String__NewExternalOneByte(isolate, (uint8_t *)(uintptr_t)address, length, destructor);

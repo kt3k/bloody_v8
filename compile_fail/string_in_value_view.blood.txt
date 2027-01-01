@@ -1,0 +1,8 @@
+// expect: call_aliases
+namespace compile_fail
+
+pub fn case(mut s: v8.Scope<v8.NoContext>, l: v8.Local<v8.String>) needs { v8.Sys } {
+    v8.String.with_value_view(l, mut s) { _v =>
+        let _other = v8.String.new(s, "allocates")
+    }
+}

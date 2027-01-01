@@ -1,0 +1,6 @@
+// expect: linear_not_consumed
+namespace compile_fail
+
+pub fn case(mut s: v8.Scope<v8.NoContext>) needs { v8.Sys } {
+    let _queue = v8.MicrotaskQueue.new(s, .Explicit)
+}

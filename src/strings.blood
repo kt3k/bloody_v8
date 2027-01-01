@@ -38,6 +38,61 @@ pub fn String.write_one_byte_v2<C>(l: v8.Local<v8.String>, s: v8.Scope<C>, offse
     v8.Sys.bv8_string_write_one_byte(l.raw, s.isolate, offset, mut out)
 }
 
+/// `v8::String::ValueView`.
+@repr(C)
+pub struct ValueViewBuffer { priv flat: u64, priv data: u64, priv length: u32, priv is_one_byte: bool, priv no_gc: u64 }
+
+/// The code units of a string where V8 keeps them. See `String.with_value_view`.
+pub linear struct ValueView { priv buffer: v8.ValueViewBuffer }
+
+/// The code units of a string, in the encoding that V8 uses for it.
+@derive(Eq)
+pub enum ValueViewData {
+    /// Latin-1.
+    OneByte(Vec<u8>)
+    /// UTF-16, possibly with lone surrogates.
+    TwoByte(Vec<u16>)
+}
+
+/// Gives `body` access to the code units of the string in the encoding that V8 uses for it. This needs
+/// only one pass over the string. `body` cannot make handles, because V8 may not allocate meanwhile.
+pub fn String.with_value_view<C, R: ?Discard>(
+    l: v8.Local<v8.String>,
+    mut s: v8.Scope<C>,
+    body: (v8.ValueView) -> R fails E,
+) -> R needs { v8.Sys } fails E {
+    s.open = s.open + 1
+    defer s.open = s.open - 1
+    let buffer = v8.ValueViewBuffer { flat: 0, data: 0, length: 0, is_one_byte: false, no_gc: 0 }
+    v8.Sys.bv8_value_view_construct(mut buffer, s.isolate, l.raw)
+    let view_ = v8.ValueView { buffer }
+    defer ValueView.end(move view_)
+    body(view_)?
+}
+
+priv fn ValueView.end(move v: v8.ValueView) needs { v8.Sys } {
+    let v8.ValueView { buffer } = move v
+    v8.Sys.bv8_value_view_destruct(mut buffer)
+}
+
+/// The number of code units.
+pub fn ValueView.length(v: v8.ValueView) -> u64 { v.buffer.length.to_u64() }
+
+/// Whether the encoding is Latin-1. Otherwise it is UTF-16.
+pub fn ValueView.is_one_byte(v: v8.ValueView) -> bool { v.buffer.is_one_byte }
+
+/// A copy of the code units. `ValueView.data_address` avoids the copy.
+pub fn ValueView.data(v: v8.ValueView) -> v8.ValueViewData needs { v8.Sys } {
+    if v.buffer.is_one_byte {
+        let out = Vec.zeroed_u8(v.length())
+        v8.Sys.bv8_value_view_copy_one_byte(v.buffer, mut out)
+        return .OneByte(out)
+    }
+    let out: Vec<u16> = [0 for _ in 0..v.length()]
+    v8.Sys.bv8_value_view_copy_two_byte(v.buffer, mut out)
+    .TwoByte(out)
+}
+
 /// What `String.write_utf8_v2` wrote.
 @derive(Copy, Eq, Show)
 pub struct WrittenUtf8 {

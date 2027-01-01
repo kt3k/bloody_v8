@@ -56,24 +56,37 @@ while an inner scope is open. [compile_fail](compile_fail) has a program for eac
 A callback receives a raw `v8.FunctionCallbackInfo`. Pass it to `v8.callback_scope` before the
 callback returns and do not keep it: the compiler cannot check that part.
 
+### Features
+
+Everything of rusty_v8 that [Deno](https://github.com/denoland/deno) uses has a counterpart here:
+scripts, modules and their import phases, templates, snapshots, code caches, serializers, Wasm, fast
+API calls, garbage-collected objects (`src/cppgc.blood`), the inspector, heap statistics and limits,
+custom platforms, microtask queues, simdutf and ICU settings. Three of them differ in shape:
+
+- **Slots.** A slot of an isolate or a context holds a number. Put any Blood value in a box of
+  `std.hot` and store its handle with `Scope.set_data` or `Context.set_embedder_data`.
+- **Raw memory.** Bytes of buffers and strings are copied in and out, never lent as a slice. To share
+  memory with another C library by address, provide the capability `v8.RawMemory`. The functions in
+  `src/raw_memory.blood` need it, and the program vouches for its addresses.
+- **Traced references.** An object in V8's garbage-collected heap has numbered members and references
+  instead of fields of type `Member` and `TracedReference`.
+
+`Intl` needs the data of ICU 78, which V8 does not contain. Pass the contents of `icudtl.dat` to
+`v8.Icu.set_common_data_78` before you make an isolate. The `deno_core_icudata` crate, version 0.78,
+has this file.
+
 ### What is missing
 
-- The inspector, CRDTP, custom platforms, cppgc and fast API calls.
-- Isolates on several threads: `Locker`, `Unlocker`, `SharedIsolate`, isolate groups and requested
-  interrupts.
-- Heap limits beyond a total size, GC and near-heap-limit callbacks, heap statistics, heap snapshots
-  and the out-of-memory and fatal error handlers.
-- External strings, `Eternal`, `TracedReference`, `DictionaryTemplate` and string value views.
-- Separate microtask queues, and promise hooks of one context.
-- Isolate and context slots, and aligned pointers in internal fields. Use `v8.External` or embedder
-  data.
-- Control of `eval`, `Atomics.wait` and Wasm code generation.
-- The script origin of a function, source map URLs of scripts, the Wasm module cache, source-phase imports and
-  compile hints.
-- ICU settings such as the default locale.
+- CRDTP, the protocol dispatcher of the inspector.
+- Isolates that move between threads: `Locker`, `Unlocker`, `SharedIsolate` and isolate groups.
+- `Eternal`, `DictionaryTemplate` and the resources of external strings.
+- Aligned pointers in internal fields. Use `v8.External`.
+- Reuse of a detached global object for a new context.
+- Custom allocators for array buffers, the stack limit and the source of entropy.
+- The handler for a lack of memory, the use counter, and the callbacks for shadow realms and for code
+  from strings.
+- The script origin of a function, the Wasm module cache and compile hints.
 - Windows.
-
-Memory of array buffers and backing stores is copied in and out, never lent as a slice.
 
 ## Development
 

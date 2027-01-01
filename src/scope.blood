@@ -359,7 +359,7 @@ pub fn ReturnValue.set_empty_string(mut rv: v8.ReturnValue) needs { v8.Sys } {
 
 /// The value set so far.
 pub fn ReturnValue.get<C>(mut rv: v8.ReturnValue, s: v8.Scope<C>) -> v8.Local<v8.Value> needs { v8.Sys } {
-    wrap(s, v8.Sys.return_value_value_get(mut rv.slot))
+    wrap(s, v8.Sys.return_value_value_get(rv.slot))
 }
 
 /// The arguments of an accessor callback, as V8 passes them.

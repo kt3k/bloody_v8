@@ -197,3 +197,29 @@ test "external_const_string_in_snapshot" {
         }
     }
 }
+
+priv fn view_data(mut s: v8.Scope<v8.NoContext>, l: v8.Local<v8.String>) -> v8.ValueViewData needs { v8.Sys } {
+    v8.String.with_value_view(l, mut s) { v => v.data() }
+}
+
+test "string_valueview" {
+    provide { v8.Sys, v8.RawMemory } {
+        with_isolate { s =>
+            let one_byte = v8.String.new_from_one_byte(s, [1, 2, 3], .Normal).get()?
+            assert view_data(mut s, one_byte) == .OneByte([1, 2, 3])
+            let two_byte = v8.String.new_from_two_byte(s, [1, 511, 3], .Normal).get()?
+            assert view_data(mut s, two_byte) == .TwoByte([1, 511, 3])
+            let empty = v8.String.new_from_one_byte(s, [], .Normal).get()?
+            assert view_data(mut s, empty) == .OneByte([])
+            let empty = v8.String.new_from_two_byte(s, [], .Normal).get()?
+            assert view_data(mut s, empty) == .OneByte([])
+            // Ours: a string that V8 must flatten first.
+            let joined = v8.String.concat(s, v8.String.new(s, "a long enough string, "), v8.String.new(s, "世界")).get()?
+            v8.String.with_value_view(joined, mut s) { v =>
+                assert v.length() == 24
+                assert !v.is_one_byte()
+                assert v.data_address() != 0
+            }
+        }?
+    }
+}

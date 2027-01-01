@@ -2,7 +2,7 @@
 
 bloody_v8 gives Blood programs the V8 C++ API, with an API shape close to rusty_v8.
 
-Status: milestones 1 to 4 are done, with Blood 0.0.28 and rusty_v8 158.1.0. CI runs the tests on
+Status: all milestones are done, with Blood 0.0.28 and rusty_v8 158.1.0. CI runs the tests on
 Linux x86-64, Linux arm64 and macOS arm64. Statements marked **[verified]** were tested at least on
 Linux x86-64. The rest is still a plan.
 
@@ -13,7 +13,7 @@ Linux x86-64. The rest is still a plan.
 3. Reject handle misuse at compile time, as rusty_v8 does.
 4. Let users add the package without building V8.
 
-Out of scope at first: Windows, the inspector, cppgc, fast API calls, CRDTP and custom platforms.
+Out of scope for now: Windows, CRDTP and isolates that move between threads.
 
 ## Layers
 
@@ -21,7 +21,8 @@ Out of scope at first: Windows, the inspector, cppgc, fast API calls, CRDTP and 
 |---|---|
 | `v8` | Safe public API: `Isolate`, `Scope`, `Local<T>`, `Global<T>`, `Context`, ... |
 | `v8.Sys` | `extern service` declarations for the C ABI |
-| `shim.c`, `serializer.c` | Adapters where Blood cannot call the C ABI directly |
+| `v8.RawMemory` | `extern service` for memory shared by address |
+| `shim.c`, `inspector.c`, ... | Adapters where Blood cannot call the C ABI directly |
 | `stubs.c` | Stubs for unused hooks |
 | `librusty_v8.a` | V8 and rusty_v8's `binding.cc` |
 | `libbloody_v8_temporal.a` | Temporal implementation that V8 calls |
@@ -36,8 +37,10 @@ The archive is not self-contained. It expects these symbols from the Rust side:
 
 - **`temporal_rs_*` (258 symbols).** They come from the `temporal_capi` crate. `native/temporal`
   builds it as a static library, at the version in rusty_v8's `Cargo.lock`. **[verified]**
-- **Callback hooks** for the inspector, custom platforms, cppgc and CRDTP. They are aborting stubs. Each one is replaced when its feature is
-  added, as `serializer.c` did for the serializer delegates. No public API may reach a stub.
+- **Callback hooks.** rusty_v8 implements methods of C++ classes in Rust. Our C files implement those
+  for serializers, garbage-collected objects, the inspector and custom platforms, and call the
+  program's `@c_fn`s. Those for CRDTP are stubs that end the process, and no public API may reach
+  them.
 
 The risk is that this ABI is internal to rusty_v8 and changes without notice. We pin an exact
 version, and `tools/gen-sys.py` derives `v8.Sys` from the C++ definitions of that version, so CI
@@ -126,7 +129,18 @@ checks that the compiler refuses it for the expected reason.
 - **Serializers:** the delegate is a set of optional `@c_fn`s. Shared buffers and Wasm modules
   need a `SharedTable`, which several serializers can use. **[verified]**
 - **Raw memory:** no `std.Unsafe`. Blood forbids it in downloaded packages. Pointer reads go
-  through the shim or slices.
+  through the C files or slices. Sharing memory by address cannot be checked, so it needs a second
+  capability, `v8.RawMemory`, which a program must provide on purpose. **[verified]**
+- **Garbage-collected objects:** Blood has no destructors or tracing that C++ could call. So an object
+  is a C++ object with a `u64` for the program, a finalizer, and numbered members that the
+  garbage collector traces. It also has a tag, by which the program tells its own types apart. **[verified]**
+- **Inspector and microtask queues:** handles are `linear`. Disposing of the isolate ends what they
+  refer to, and the handles stay harmless. A `MicrotaskQueue` itself is only an address. Each use
+  compares it with the living queues of the isolate. **[verified]**
+- **Platforms:** V8 calls the callbacks on any thread. A task is a `linear` value that can outlive its
+  isolate: `Task.run` checks the isolate and refuses a task of an earlier one at the same address.
+  `v8.dispose` refuses to run while an isolate, a backing store or a compiled module exists.
+  **[verified]**
 
 ### Callbacks from JavaScript
 
@@ -153,7 +167,8 @@ A Blood trap inside a callback ends the process, as a panic does in rusty_v8. **
    interceptors, `Promise`, microtasks, `ArrayBuffer`, backing stores, `External` and weak handles.
 4. **Runtime features.** Done: ES modules, synthetic modules, dynamic import, snapshots, code cache,
    serializers and Wasm compilation.
-5. **Tooling.** Not started: inspector, custom platforms, cppgc and fast API calls, as needed.
+5. **Tooling.** Done: inspector, custom platforms, garbage-collected objects, fast API calls, heap
+   tools, and the remaining APIs that Deno uses.
 
 The README lists the smaller gaps.
 

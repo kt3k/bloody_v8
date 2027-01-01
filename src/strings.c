@@ -18,7 +18,37 @@ Handle v8__String__NewExternalOneByte(Isolate *, char *, size_t, void (*)(char *
 Handle v8__String__NewExternalTwoByte(Isolate *, uint16_t *, size_t, void (*)(uint16_t *, size_t));
 Handle v8__String__NewExternalOneByteConst(Isolate *, void *resource);
 
+/* `v8::String::ValueView`. V8's public header fixes the layout of the members that we read. The size
+ * is rusty_v8's `v8__String__ValueView_SIZE`; check it when you update V8. */
+typedef struct {
+  Handle flat;
+  const void *data;
+  uint32_t length;
+  bool is_one_byte;
+  uint64_t no_gc; /* V8's own. */
+} ValueView;
+_Static_assert(sizeof(ValueView) == 32, "layout of v8::String::ValueView");
+
+void v8__String__ValueView__CONSTRUCT(ValueView *, Isolate *, Handle);
+void v8__String__ValueView__DESTRUCT(ValueView *);
+
 /* --- Strings ------------------------------------------------------------------------------ */
+
+void bv8_value_view_construct(ValueView *self, Isolate *isolate, Handle string) {
+  v8__String__ValueView__CONSTRUCT(self, isolate, string);
+}
+
+void bv8_value_view_destruct(ValueView *self) { v8__String__ValueView__DESTRUCT(self); }
+
+void bv8_value_view_copy_one_byte(const ValueView *self, uint8_t *out, size_t length) {
+  if (!self->is_one_byte || length != self->length) abort();
+  if (length) memcpy(out, self->data, length);
+}
+
+void bv8_value_view_copy_two_byte(const ValueView *self, uint16_t *out, size_t length) {
+  if (self->is_one_byte || length != self->length) abort();
+  if (length) memcpy(out, self->data, length * sizeof *out);
+}
 
 Handle bv8_string_new_from_one_byte(Isolate *isolate, const uint8_t *units, size_t length,
                                     int new_type) {

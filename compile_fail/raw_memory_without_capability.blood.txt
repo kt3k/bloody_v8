@@ -1,0 +1,6 @@
+// expect: service_wiring
+namespace compile_fail
+
+pub fn case() -> v8.BackingStore needs { v8.Sys } {
+    v8.ArrayBuffer.new_backing_store_from_ptr(4096, 4, .None, 0)
+}

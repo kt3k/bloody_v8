@@ -1,0 +1,4 @@
+// expect: linear_not_consumed
+namespace compile_fail
+
+pub fn case(move _task: v8.Task) {}

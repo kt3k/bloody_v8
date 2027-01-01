@@ -178,7 +178,7 @@ ENUMS = {
     "Isolate::TimeZoneDetection",
 }
 STRUCTS = {
-    "ExecutionScope": "ExecutionScopeBuffer",
+    "ExecutionScope": "ExecutionScopeBuffer", "ValueView": "ValueViewBuffer",
     "HandleScope": "HandleScopeBuffer", "HeapStatistics": "HeapStatistics", "ReturnValue<Value>": "ReturnSlot", "Location": "Location",
     "Maybe<bool>": "MaybeBool", "Maybe<double>": "MaybeF64", "Maybe<int64_t>": "MaybeI64",
     "Maybe<uint32_t>": "MaybeU32", "Maybe<int32_t>": "MaybeI32",
@@ -316,7 +316,7 @@ def parameter(function, text):
     if base in ENUMS and not pointer:
         return f"{label}: i32", None
     if base in STRUCTS:
-        return f"mut {label}: {STRUCTS[base]}", None
+        return f"{'' if const else 'mut '}{label}: {STRUCTS[base]}", None
     handle = HANDLES.get(base, "Raw")
     return f"{label}: {f'Option<{handle}>' if nullable else handle}", None
 

@@ -11,6 +11,7 @@ pub extern service RawMemory {
     priv fn backing_store_data(store: v8.BackingStorePtr) -> u64 = "bv8_raw_backing_store_data"
     priv fn buffer_data(buffer: v8.Raw, shared: bool) -> u64 = "bv8_raw_buffer_data"
     priv fn view_data(view_: v8.Raw) -> u64 = "bv8_raw_view_data"
+    priv fn value_view_data(view_: v8.ValueViewBuffer) -> u64 = "bv8_raw_value_view_data"
     priv fn string_one_byte(isolate: v8.IsolatePtr, address: u64, length: u64, destructor: std.ffi.CFn<fn(u64, u64) -> ()>) -> Option<v8.Raw> = "bv8_raw_string_one_byte"
     priv fn string_two_byte(isolate: v8.IsolatePtr, address: u64, length: u64, destructor: std.ffi.CFn<fn(u64, u64) -> ()>) -> Option<v8.Raw> = "bv8_raw_string_two_byte"
 }
@@ -63,4 +64,10 @@ pub fn String.new_external_onebyte_raw<C>(s: v8.Scope<C>, address: u64, length: 
 /// Like `new_external_onebyte_raw`, for UTF-16. The length is in code units.
 pub fn String.new_external_twobyte_raw<C>(s: v8.Scope<C>, address: u64, length: u64, destructor: std.ffi.CFn<fn(u64, u64) -> ()>) -> Option<v8.Local<v8.String>> needs { v8.RawMemory } {
     wrap_option(s, v8.RawMemory.string_two_byte(s.isolate, address, length, destructor))
+}
+
+/// The address of the code units, each of 1 or 2 bytes as `ValueView.is_one_byte` says. It is valid
+/// until `String.with_value_view` returns, and can be 0 if the string is empty.
+pub fn ValueView.data_address(v: v8.ValueView) -> u64 needs { v8.RawMemory } {
+    v8.RawMemory.value_view_data(v.buffer)
 }
