@@ -135,7 +135,7 @@ pub fn is_host_object_scope(
     let anchor = v8.Anchor { marker: 0 }
     let handle = bind<v8.Object>(anchor, object)
     let isolate = v8.Sys.bv8_serializer_isolate(serializer)
-    callback_body(isolate, v8.Sys.isolate_get_current_context(isolate), anchor) { s =>
+    current_callback_body(isolate, anchor) { s =>
         s.try_catch { s, tc =>
             let result = body(mut s, handle, data)
             if tc.rethrow() { NOTHING } else if result { 1 } else { 0 }
@@ -159,7 +159,7 @@ pub fn write_host_object_scope(
     let isolate = v8.Sys.bv8_serializer_isolate(serializer)
     let writer = v8.ValueSerializer { ptr: serializer, scope: anchor }
     defer forget_serializer(move writer)
-    callback_body(isolate, v8.Sys.isolate_get_current_context(isolate), anchor) { s =>
+    current_callback_body(isolate, anchor) { s =>
         let written = false
         let threw = s.try_catch { s, tc =>
             written = body(mut s, handle, writer, data)
