@@ -9,7 +9,8 @@ and Windows x86-64, with V8 15.8. Blood's own support for Windows is experimenta
 ## Install
 
 You need Blood 0.0.28 and a C compiler that Blood can use. On Windows, that means LLVM and the Visual
-Studio Build Tools with the C++ workload. The package is named
+Studio Build Tools with the C++ workload. Run Blood from PowerShell or `cmd` the first time: Blood
+unpacks V8 with the `tar` of Windows, and the `tar` of Git Bash hangs instead. The package is named
 `v8`, unlike the repository:
 
 ```sh

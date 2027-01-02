@@ -77,5 +77,10 @@ jobs:
         if: runner.os != 'Windows'
       # V8 itself comes from the archives in package.blood.
       - run: blood test
+        if: runner.os != 'Windows'
+      # Blood unpacks V8 with the first `tar` in PATH. The one in Git Bash takes `C:` for a host name.
+      - run: blood test
+        if: runner.os == 'Windows'
+        shell: pwsh
       - name: Run the example
         run: test "$(blood run hello.main)" = "Hello, V8 15.8!"

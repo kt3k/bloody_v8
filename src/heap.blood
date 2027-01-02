@@ -107,7 +107,8 @@ pub fn Scope.stream_heap_snapshot<C>(s: v8.Scope<C>, callback: std.ffi.CFn<fn(u6
 /// Calls `callback` when the heap is almost full. It gets `data`, the current limit and the initial
 /// one, and returns the new limit. If that is not higher, V8 ends the process soon.
 ///
-/// The callback must not run JavaScript, but it can use an `IsolateHandle` to stop it.
+/// The callback must not run JavaScript, but it can use an `IsolateHandle` to stop it. V8 can call it
+/// on one of its own threads, so pass data that any thread can use, as from `std.hot.box_new_shared`.
 pub fn Scope.add_near_heap_limit_callback<C>(s: v8.Scope<C>, callback: std.ffi.CFn<fn(u64, u64, u64) -> u64>, data: u64) needs { v8.Sys } {
     v8.Sys.bv8_add_near_heap_limit_callback(s.isolate, callback, data)
 }

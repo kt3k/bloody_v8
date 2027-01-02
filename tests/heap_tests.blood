@@ -21,11 +21,12 @@ extern service HeapCallbacks {
 
 @c_fn("bv8_test_heap_limit")
 pub fn heap_test_limit(data: u64, current: u64, _initial: u64) -> u64 {
-    counter_add(data)
+    shared_counter_add(data)
     current * 2 // Avoid V8 OOM.
 }
 
-/// Allocates JavaScript arrays until V8 calls the callback.
+/// Allocates JavaScript arrays until V8 calls the callback. That can be more than once: after a call on
+/// another thread, this one can reach the new limit too before it looks at the counter.
 priv fn fill_heap(mut s: v8.Scope<v8.InContext>, counter: u64) needs { v8.Sys } {
     let code = "'hello 🦕 world'.repeat(10).split('🦕').map((s) => s.repeat(100).split('o'))"
     for _ in 0..1_000_000 {
@@ -36,20 +37,20 @@ priv fn fill_heap(mut s: v8.Scope<v8.InContext>, counter: u64) needs { v8.Sys } 
 
 test "heap_limits" {
     provide { v8.Sys, HeapCallbacks } {
-        let counter = counter_new()
+        let counter = shared_counter_new()
         let isolate = v8.Isolate.new(.{ max_heap_bytes: 10 * 1024 * 1024 })
         defer v8.Isolate.dispose(move isolate)
         isolate.scope { s =>
             s.add_near_heap_limit_callback(HeapCallbacks.heap_limit(), counter)
             s.enter(v8.Context.new(s)) { s => fill_heap(mut s, counter) }
         }
-        assert counter_get(counter) == 1
+        assert counter_get(counter) >= 1
     }
 }
 
 test "resource_constraints_near_heap_limit" {
     provide { v8.Sys, HeapCallbacks } {
-        let counter = counter_new()
+        let counter = shared_counter_new()
         let isolate = v8.Isolate.new(.{ max_old_generation_bytes: 8 * 1024 * 1024 })
         defer v8.Isolate.dispose(move isolate)
         isolate.scope { s =>
@@ -57,7 +58,7 @@ test "resource_constraints_near_heap_limit" {
             s.enter(v8.Context.new(s)) { s => fill_heap(mut s, counter) }
             s.remove_near_heap_limit_callback(HeapCallbacks.heap_limit(), 0)
         }
-        assert counter_get(counter) == 1
+        assert counter_get(counter) >= 1
     }
 }
 
@@ -201,7 +202,7 @@ pub fn heap_test_limit_terminate(data: u64, current: u64, _initial: u64) -> u64 
 }
 
 priv fn handle_box(move handle: v8.IsolateHandle) -> u64 needs { v8.Sys } {
-    match std.hot.try_box_new(move handle) {
+    match std.hot.try_box_new_shared(move handle) {
         .Ok(data) => data
         .Err(handle) => {
             v8.IsolateHandle.release(move handle)

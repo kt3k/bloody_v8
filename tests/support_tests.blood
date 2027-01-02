@@ -65,3 +65,18 @@ pub fn counter_add(counter: u64) {
         true
     }) == .Some(true)
 }
+
+/// A counter for callbacks that V8 can call on one of its own threads.
+pub fn shared_counter_new() -> u64 { std.hot.box_new_shared(Counter { count: 0 }) }
+
+/// Like `counter_add`, for a shared counter. Another thread can hold the box for a moment.
+pub fn shared_counter_add(counter: u64) {
+    for _ in 0..1_000_000_000 {
+        let added = std.hot.try_with_box_mut<Counter, bool>(counter, |mut c: Counter| -> bool {
+            c.count = c.count + 1
+            true
+        })
+        if added == .Some(true) { return }
+    }
+    assert false
+}
