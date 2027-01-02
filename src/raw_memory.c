@@ -68,3 +68,6 @@ Handle bv8_raw_string_two_byte(Isolate *isolate, uint64_t address, size_t length
                                void (*destructor)(uint16_t *, size_t)) {
   return v8__String__NewExternalTwoByte(isolate, (uint16_t *)(uintptr_t)address, length, destructor);
 }
+
+/* Only so that `CFunction.from_address` needs the capability. */
+uint64_t bv8_raw_function_address(uint64_t address) { return address; }

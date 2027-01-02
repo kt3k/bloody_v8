@@ -66,7 +66,8 @@ impl v8.FastResult for v8.FastPointer { fn result_code() -> u8 { 9 } }
 /// A fast function and its type, which V8 needs to call it.
 ///
 /// The number in the name of each constructor is the number of parameters after the receiver. The
-/// receiver is always a `v8.Raw`.
+/// receiver is always a `v8.Raw`. On macOS, V8 supports at most 7 of them. It calls the normal callback
+/// instead of a function with more.
 ///
 /// ```blood
 /// @c_fn("app_fast_add")
@@ -126,6 +127,79 @@ pub fn CFunction.new7<A: v8.FastArgument, B: v8.FastArgument, C: v8.FastArgument
 
 pub fn CFunction.new8<A: v8.FastArgument, B: v8.FastArgument, C: v8.FastArgument, D: v8.FastArgument, E: v8.FastArgument, F: v8.FastArgument, G: v8.FastArgument, H: v8.FastArgument, R: v8.FastResult>(f: std.ffi.CFn<fn(v8.Raw, A, B, C, D, E, F, G, H) -> R>) -> v8.CFunction {
     fast_function(f.raw(), R.result_code(), [A.type_code(), B.type_code(), C.type_code(), D.type_code(), E.type_code(), F.type_code(), G.type_code(), H.type_code()])
+}
+
+pub fn CFunction.new9<A: v8.FastArgument, B: v8.FastArgument, C: v8.FastArgument, D: v8.FastArgument, E: v8.FastArgument, F: v8.FastArgument, G: v8.FastArgument, H: v8.FastArgument, I: v8.FastArgument, R: v8.FastResult>(f: std.ffi.CFn<fn(v8.Raw, A, B, C, D, E, F, G, H, I) -> R>) -> v8.CFunction {
+    fast_function(f.raw(), R.result_code(), [A.type_code(), B.type_code(), C.type_code(), D.type_code(), E.type_code(), F.type_code(), G.type_code(), H.type_code(), I.type_code()])
+}
+
+pub fn CFunction.new10<A: v8.FastArgument, B: v8.FastArgument, C: v8.FastArgument, D: v8.FastArgument, E: v8.FastArgument, F: v8.FastArgument, G: v8.FastArgument, H: v8.FastArgument, I: v8.FastArgument, J: v8.FastArgument, R: v8.FastResult>(f: std.ffi.CFn<fn(v8.Raw, A, B, C, D, E, F, G, H, I, J) -> R>) -> v8.CFunction {
+    fast_function(f.raw(), R.result_code(), [A.type_code(), B.type_code(), C.type_code(), D.type_code(), E.type_code(), F.type_code(), G.type_code(), H.type_code(), I.type_code(), J.type_code()])
+}
+
+pub fn CFunction.new11<A: v8.FastArgument, B: v8.FastArgument, C: v8.FastArgument, D: v8.FastArgument, E: v8.FastArgument, F: v8.FastArgument, G: v8.FastArgument, H: v8.FastArgument, I: v8.FastArgument, J: v8.FastArgument, K: v8.FastArgument, R: v8.FastResult>(f: std.ffi.CFn<fn(v8.Raw, A, B, C, D, E, F, G, H, I, J, K) -> R>) -> v8.CFunction {
+    fast_function(f.raw(), R.result_code(), [A.type_code(), B.type_code(), C.type_code(), D.type_code(), E.type_code(), F.type_code(), G.type_code(), H.type_code(), I.type_code(), J.type_code(), K.type_code()])
+}
+
+pub fn CFunction.new12<A: v8.FastArgument, B: v8.FastArgument, C: v8.FastArgument, D: v8.FastArgument, E: v8.FastArgument, F: v8.FastArgument, G: v8.FastArgument, H: v8.FastArgument, I: v8.FastArgument, J: v8.FastArgument, K: v8.FastArgument, L: v8.FastArgument, R: v8.FastResult>(f: std.ffi.CFn<fn(v8.Raw, A, B, C, D, E, F, G, H, I, J, K, L) -> R>) -> v8.CFunction {
+    fast_function(f.raw(), R.result_code(), [A.type_code(), B.type_code(), C.type_code(), D.type_code(), E.type_code(), F.type_code(), G.type_code(), H.type_code(), I.type_code(), J.type_code(), K.type_code(), L.type_code()])
+}
+
+/// A parameter or the result of a function for `CFunction.from_address`, with the type that the C
+/// function has there.
+@derive(Copy, Eq, Show)
+pub enum FastType {
+    /// Only for the result.
+    Void
+    Bool
+    Int32
+    Uint32
+    Int64
+    Uint64
+    Float32
+    Float64
+    /// A `v8.FastPointer`, which is a `void *` in C.
+    Pointer
+    /// A `v8.Raw`. Not for the result.
+    Value
+    /// A `v8.FastOneByteString`. Not for the result.
+    OneByteString
+    /// A `v8.FastApiCallbackOptions`. Only for the last parameter.
+    CallbackOptions
+}
+
+priv fn FastType.code(t: v8.FastType) -> u8 {
+    match t {
+        .Void => 0
+        .Bool => 1
+        .Int32 => 3
+        .Uint32 => 4
+        .Int64 => 5
+        .Uint64 => 6
+        .Float32 => 7
+        .Float64 => 8
+        .Pointer => 9
+        .Value => 10
+        .OneByteString => 11
+        .CallbackOptions => 255
+    }
+}
+
+/// A fast function whose address and type are known only when the program runs, such as machine code
+/// that it generates to call another C library. Use `CFunction.new0` and so on for a `@c_fn`.
+///
+/// The function gets the receiver as a `v8.Raw` and then `parameters`. Nothing can check that this is
+/// its type, so this needs `v8.RawMemory`. The code must stay valid and unchanged as long as an isolate
+/// has a template or function made with it. Traps if the address is 0 or a type is at a wrong place.
+pub fn CFunction.from_address(address: u64, parameters: [v8.FastType], result: v8.FastType) -> v8.CFunction needs { v8.RawMemory } {
+    assert !(result is .Value | .OneByteString | .CallbackOptions)
+    let codes: Vec<u8> = []
+    for i in 0..parameters.len() {
+        let parameter = parameters[i]
+        assert parameter != .Void && (parameter != .CallbackOptions || i + 1 == parameters.len())
+        codes.push(parameter.code())
+    }
+    fast_function(v8.RawMemory.function_address(address), result.code(), codes)
 }
 
 /// Whether JavaScript passes and gets 64-bit integers as `Number`, which is the default, or `BigInt`.

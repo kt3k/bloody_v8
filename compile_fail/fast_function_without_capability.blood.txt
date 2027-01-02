@@ -1,0 +1,6 @@
+// expect: service_wiring
+namespace compile_fail
+
+pub fn case() -> v8.CFunction needs { v8.Sys } {
+    v8.CFunction.from_address(4096, [.Int32], .Void)
+}

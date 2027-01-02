@@ -2,7 +2,7 @@
 ///
 /// Nothing here can check that an address is valid. So these functions need a capability of their own:
 /// only a program that provides `v8.RawMemory` can reach them, and it vouches for its addresses. They
-/// are for memory of other C libraries. The rest of this package copies bytes and needs no such care.
+/// are for memory of other C libraries. `CFunction.from_address` is the same for code. The rest of this package copies bytes and needs no such care.
 namespace v8
 
 /// Permission to use the functions of this file: `provide { v8.Sys, v8.RawMemory }`.
@@ -14,6 +14,7 @@ pub extern service RawMemory {
     priv fn value_view_data(view_: v8.ValueViewBuffer) -> u64 = "bv8_raw_value_view_data"
     priv fn string_one_byte(isolate: v8.IsolatePtr, address: u64, length: u64, destructor: std.ffi.CFn<fn(u64, u64) -> ()>) -> Option<v8.Raw> = "bv8_raw_string_one_byte"
     priv fn string_two_byte(isolate: v8.IsolatePtr, address: u64, length: u64, destructor: std.ffi.CFn<fn(u64, u64) -> ()>) -> Option<v8.Raw> = "bv8_raw_string_two_byte"
+    priv fn function_address(address: u64) -> u64 = "bv8_raw_function_address"
 }
 
 /// A backing store that uses `length` bytes at `address`.

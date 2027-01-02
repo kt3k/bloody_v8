@@ -53,6 +53,12 @@ extern service FastFunctions {
 
     @c_symbol("bv8_test_fast_numbers")
     fn numbers() -> std.ffi.CFn<fn(v8.Raw, bool, i32, i64, f32, f64) -> f64>
+
+    @c_symbol("bv8_test_fast_attributes")
+    fn attributes() -> std.ffi.CFn<fn(v8.Raw, v8.Raw, u32, u32, v8.Raw, v8.Raw, v8.Raw, v8.Raw, v8.Raw, v8.Raw, v8.FastApiCallbackOptions) -> u32>
+
+    @c_symbol("bv8_test_fast_twelve")
+    fn twelve() -> std.ffi.CFn<fn(v8.Raw, i32, f64, i32, f64, i32, f64, i32, f64, i32, f64, i32, f64) -> f64>
 }
 
 /// Like `v8::HandleScope`. The second field is where the next handle outside of this scope goes.
@@ -212,6 +218,33 @@ pub fn fast_test_numbers(receiver: v8.Raw, a: bool, b: i32, c: i64, d: f32, e: f
     if a && b == -2 && c == -3 && d == 0.5 { e } else { 0.0 }
 }
 
+/// Has the parameters of `op_otel_span_attribute3` in Deno.
+@c_fn("bv8_test_fast_attributes")
+pub fn fast_test_attributes(
+    receiver: v8.Raw, span: v8.Raw, location: u32, target: u32, key1: v8.Raw, value1: v8.Raw, key2: v8.Raw, value2: v8.Raw, key3: v8.Raw,
+    value3: v8.Raw, options: v8.FastApiCallbackOptions,
+) -> u32 needs { v8.Sys } {
+    v8.fast_callback_scope { s =>
+        ran(s, "fast")
+        assert s.fast_data(options).is_undefined() && s.fast_value(span).is_object()
+        let text = ""
+        for part in [key1, value1, key2, value2, key3, value3] { text = "${text}${s.fast_value(part).to_str_lossy(s)}" }
+        assert text == "a1b2c3"
+    }
+    location * 10 + target
+}
+
+/// Each argument has another weight, so that a wrong order changes the result.
+@c_fn("bv8_test_fast_twelve")
+pub fn fast_test_twelve(
+    receiver: v8.Raw, a: i32, b: f64, c: i32, d: f64, e: i32, f: f64, g: i32, h: f64, i: i32, j: f64, k: i32, l: f64,
+) -> f64 needs { v8.Sys } {
+    v8.fast_callback_scope { s => ran(s, "fast") }
+    let sum = 0.0
+    for part in [a.to_f64(), b, c.to_f64(), d, e.to_f64(), f, g.to_f64(), h, i.to_f64(), j, k.to_f64(), l] { sum = sum * 2.0 + part }
+    sum
+}
+
 /// Runs `body` with a context in which JavaScript can use `%OptimizeFunctionOnNextCall`.
 priv fn with_natives(body: (mut v8.Scope<v8.InContext>) -> () fails E) needs { v8.Sys } fails E {
     let _ = v8.set_flags_from_string("--allow_natives_syntax --turbo_fast_api_calls")
@@ -234,6 +267,20 @@ priv fn slow_then_fast(s: v8.Scope<v8.InContext>, slow: str, fast: str) needs { 
     assert is_true(s, "who === 'slow'")
     assert eval(s, fast) is .Some(_)
     assert is_true(s, "who === 'fast'")
+}
+
+/// Like `slow_then_fast`, for a function with more than 7 parameters. On macOS, V8 never calls such a
+/// function, so the slow one runs again there.
+priv fn slow_then_fast_except_on_macos(mut s: v8.Scope<v8.InContext>, slow: str, fast: str) needs { v8.Sys } {
+    if std.os.target() is .MacOs {
+        assert eval(s, slow) is .Some(_)
+        set_global(s, "who", v8.String.new(s, "none"))
+        // `fast` throws, because the slow function returns another value.
+        s.try_catch { s, _tc => assert eval(s, fast) is .None }
+        assert is_true(s, "who === 'slow'")
+    } else {
+        slow_then_fast(s, slow, fast)
+    }
 }
 
 test "test_fast_calls" {
@@ -520,6 +567,74 @@ test "a fast call leaves no handles behind" {
                  f(1, 2);",
             )
             assert is_true(s, "(() => { const before = nextHandle(); for (let i = 0; i < 100; i++) f(1, 2); return nextHandle() === before; })()")
+        }
+    }
+}
+
+/// Calls the function with the type of `fast_test_attributes`.
+priv fn check_attributes(mut s: v8.Scope<v8.InContext>, f: [v8.CFunction]) needs { v8.Sys, FastFunctions } {
+    fast_global(s, "func", FastFunctions.slow(), f)
+    slow_then_fast_except_on_macos(
+        mut s,
+        "function f(span) { return func(span, 4, 2, 'a', 1, 'b', 2, 'c', 3); }
+         %PrepareFunctionForOptimization(f);
+         f({});",
+        "%OptimizeFunctionOnNextCall(f);
+         if (f({}) !== 42) throw 'unexpected';",
+    )
+}
+
+/// Calls the function with the type of `fast_test_twelve`.
+priv fn check_twelve(mut s: v8.Scope<v8.InContext>, f: [v8.CFunction]) needs { v8.Sys, FastFunctions } {
+    fast_global(s, "func", FastFunctions.slow(), f)
+    slow_then_fast_except_on_macos(
+        mut s,
+        "function f(x) { return func(1, x, 3, 4.5, 5, 6.5, 7, 8.5, 9, 10.5, 11, 12.5); }
+         %PrepareFunctionForOptimization(f);
+         f(2.5);",
+        "%OptimizeFunctionOnNextCall(f);
+         const want = [1, 2.5, 3, 4.5, 5, 6.5, 7, 8.5, 9, 10.5, 11, 12.5].reduce((sum, x) => sum * 2 + x, 0);
+         if (f(2.5) !== want) throw 'unexpected';",
+    )
+}
+
+// Ours.
+test "fast_calls_many_parameters" {
+    provide { v8.Sys, FastFunctions } {
+        with_natives { s => check_attributes(mut s, [v8.CFunction.new10(FastFunctions.attributes())]) }
+        with_natives { s => check_twelve(mut s, [v8.CFunction.new12(FastFunctions.twelve())]) }
+    }
+}
+
+// Ours.
+test "fast_calls_from_address" {
+    provide { v8.Sys, v8.RawMemory, FastFunctions } {
+        with_natives { s =>
+            check_attributes(mut s, [v8.CFunction.from_address(
+                FastFunctions.attributes().raw(),
+                [.Value, .Uint32, .Uint32, .Value, .Value, .Value, .Value, .Value, .Value, .CallbackOptions],
+                .Uint32,
+            )])
+        }
+        with_natives { s =>
+            check_twelve(mut s, [v8.CFunction.from_address(
+                FastFunctions.twelve().raw(),
+                [.Int32, .Float64, .Int32, .Float64, .Int32, .Float64, .Int32, .Float64, .Int32, .Float64, .Int32, .Float64],
+                .Float64,
+            )])
+        }
+        // What `Deno.dlopen` passes: 64-bit integers are `BigInt`.
+        with_natives { s =>
+            let f = v8.CFunction.from_address(FastFunctions.multiply().raw(), [.Uint64, .Uint64], .Uint64)
+            fast_global(s, "func", FastFunctions.slow(), [f.with_int64_representation(.BigInt)])
+            slow_then_fast(
+                s,
+                "function f(a, b) { return func(a, b); }
+                 %PrepareFunctionForOptimization(f);
+                 f(3n, 4n);",
+                "%OptimizeFunctionOnNextCall(f);
+                 if (f(9007199254740991n, 646n) !== 9007199254740991n * 646n) throw 'unexpected';",
+            )
         }
     }
 }

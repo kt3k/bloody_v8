@@ -61,7 +61,8 @@ callback returns and do not keep it: the compiler cannot check that part.
 ### Features
 
 The aim is a counterpart for everything of rusty_v8 that [Deno](https://github.com/denoland/deno) uses.
-A comparison of names with Deno's source finds no gap. The package has
+Nothing that we know of is missing, but this comes from a comparison of names with Deno's source, which
+can overlook a difference in behavior. The package has
 scripts, modules and their import phases, templates, snapshots, code caches, serializers, Wasm, fast
 API calls, garbage-collected objects (`src/cppgc.blood`), the inspector, heap statistics and limits,
 custom platforms, microtask queues, simdutf and ICU settings. Four of them differ in shape:
@@ -70,7 +71,8 @@ custom platforms, microtask queues, simdutf and ICU settings. Four of them diffe
   `std.hot` and store its handle with `Scope.set_data` or `Context.set_embedder_data`.
 - **Raw memory.** Bytes of buffers and strings are copied in and out, never lent as a slice. To share
   memory with another C library by address, provide the capability `v8.RawMemory`. The functions in
-  `src/raw_memory.blood` need it, and the program vouches for its addresses.
+  `src/raw_memory.blood` need it, and the program vouches for its addresses. So does
+  `CFunction.from_address`, which makes a fast function from generated machine code.
 - **Entering an isolate by address.** A callback of another C library, such as an event loop, opens a
   scope with `v8.raw_isolate_scope`. It needs the capability `v8.RawIsolate`, because the program
   vouches that the isolate exists and that the thread is right.
