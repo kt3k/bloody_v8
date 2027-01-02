@@ -14,7 +14,7 @@ unpacks V8 with the `tar` of Windows, and the `tar` of Git Bash hangs instead. T
 `v8`, unlike the repository:
 
 ```sh
-blood pkg add github:kt3k/bloody_v8@v158.2.0 --name=v8 --allow-ffi
+blood pkg add github:kt3k/bloody_v8@v158.3.0 --name=v8 --allow-ffi
 ```
 
 The first build downloads V8 as a static library and checks its SHA-256. You do not need to build
