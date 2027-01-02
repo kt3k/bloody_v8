@@ -2,7 +2,7 @@
  *
  * rusty_v8 puts a Rust value behind a `RustObj` and asks it for its references. A Blood value cannot be
  * traced from C, so here each object has a fixed number of slots for references, next to one `uint64_t`
- * of user data. */
+ * of user data and a fixed number of words that hold plain numbers. */
 #include "shim.h"
 
 typedef struct RustObj RustObj;
@@ -14,6 +14,7 @@ typedef void (*GuaranteedFinalizerCallback)(uint64_t data);
 
 CppHeap *v8__Isolate__GetCppHeap(Isolate *);
 RustObj *cppgc__make_garbage_collectable(CppHeap *, size_t additional_bytes, size_t alignment);
+bool v8__Object__IsApiWrapper(Handle);
 void v8__Object__Wrap(Isolate *, Handle wrapper, RustObj *, uint16_t tag);
 RustObj *v8__Object__Unwrap(Isolate *, Handle wrapper, uint16_t tag);
 void v8__TracedReference__CONSTRUCT(void *);
@@ -45,7 +46,7 @@ typedef struct {
   const char *name;
   uint64_t data;
   GuaranteedFinalizerCallback drop;
-  uint32_t references, members, weak_members;
+  uint32_t references, members, weak_members, words;
   /* False until the slots are ready. V8 can trace the object before that, on another thread. */
   _Atomic bool ready;
   uint16_t tag;
@@ -54,6 +55,8 @@ typedef struct {
 
 static Slot *member_slots(Object *self) { return self->slots + self->references; }
 static Slot *weak_member_slots(Object *self) { return member_slots(self) + self->members; }
+/* The collector does not look at the words. */
+static uint64_t *words_of(Object *self) { return weak_member_slots(self) + self->weak_members; }
 
 /* These implement the methods of `RustObj`. */
 
@@ -109,8 +112,8 @@ static const char *intern(const char *text, size_t length) {
 /* `drop_or_null` gets `user_data` when the collector frees the object. */
 Persistent *bv8_gc_new(Isolate *isolate, const char *name, size_t length, uint64_t user_data,
                        GuaranteedFinalizerCallback drop_or_null, uint32_t tag, uint32_t references,
-                       uint32_t members, uint32_t weak_members) {
-  size_t count = (size_t)references + members + weak_members;
+                       uint32_t members, uint32_t weak_members, uint32_t words) {
+  size_t count = (size_t)references + members + weak_members + words;
   const char *interned = intern(name, length);
   size_t size = sizeof(Object) + count * sizeof(Slot);
   Object *self = (Object *)cppgc__make_garbage_collectable(v8__Isolate__GetCppHeap(isolate),
@@ -123,11 +126,13 @@ Persistent *bv8_gc_new(Isolate *isolate, const char *name, size_t length, uint64
   self->references = references;
   self->members = members;
   self->weak_members = weak_members;
+  self->words = words;
   for (uint32_t i = 0; i < references; i++) v8__TracedReference__CONSTRUCT(&self->slots[i]);
   for (uint32_t i = 0; i < members; i++) cppgc__Member__CONSTRUCT(&member_slots(self)[i], NULL);
   for (uint32_t i = 0; i < weak_members; i++) {
     cppgc__WeakMember__CONSTRUCT(&weak_member_slots(self)[i], NULL);
   }
+  for (uint32_t i = 0; i < words; i++) words_of(self)[i] = 0;
   self->ready = true;
   return cppgc__Persistent__CONSTRUCT((RustObj *)self);
 }
@@ -167,6 +172,16 @@ Persistent *bv8_gc_upgrade(WeakPersistent *self) {
   return persistent_or_null(cppgc__WeakPersistent__Get(self));
 }
 void bv8_gc_weak_release(WeakPersistent *self) { cppgc__WeakPersistent__DESTRUCT(self); }
+
+static uint64_t *word(Object *self, uint32_t index) {
+  if (index >= self->words) abort();
+  return &words_of(self)[index];
+}
+
+uint64_t bv8_gc_get_word(Persistent *self, uint32_t index) { return *word(object_of(self), index); }
+void bv8_gc_set_word(Persistent *self, uint32_t index, uint64_t value) {
+  *word(object_of(self), index) = value;
+}
 
 static Slot *slot(Slot *slots, uint32_t count, uint32_t index) {
   if (index >= count) abort();
@@ -217,7 +232,25 @@ void bv8_gc_wrap(Isolate *isolate, Handle wrapper, Persistent *persistent) {
 }
 
 /* Returns NULL if `wrapper` has no object, or one with another tag. */
-Persistent *bv8_gc_unwrap(Isolate *isolate, Handle wrapper, uint32_t tag) {
+static Object *behind(Isolate *isolate, Handle wrapper, uint32_t tag) {
+  if (!v8__Object__IsApiWrapper(wrapper)) return NULL;
   Object *self = (Object *)v8__Object__Unwrap(isolate, wrapper, POINTER_TAG);
-  return self && self->tag == tag ? cppgc__Persistent__CONSTRUCT((RustObj *)self) : NULL;
+  return self && self->tag == tag ? self : NULL;
+}
+
+Persistent *bv8_gc_unwrap(Isolate *isolate, Handle wrapper, uint32_t tag) {
+  return persistent_or_null((RustObj *)behind(isolate, wrapper, tag));
+}
+
+/* These need no `Persistent`, because the handle keeps the wrapper and so the object alive. They return
+ * false where `bv8_gc_unwrap` returns NULL. */
+bool bv8_gc_wrapper_get_word(Isolate *isolate, Handle wrapper, uint32_t tag, uint32_t index, uint64_t *out) {
+  Object *self = behind(isolate, wrapper, tag);
+  if (self) *out = *word(self, index);
+  return self;
+}
+bool bv8_gc_wrapper_set_word(Isolate *isolate, Handle wrapper, uint32_t tag, uint32_t index, uint64_t value) {
+  Object *self = behind(isolate, wrapper, tag);
+  if (self) *word(self, index) = value;
+  return self;
 }

@@ -225,6 +225,74 @@ test "cppgc_cycle_with_javascript" {
     }
 }
 
+test "cppgc_words" {
+    provide { v8.Sys, CppgcFunctions } {
+        let drops = counter_new()
+        with_gc { s =>
+            let object = api_object(s)
+            let p = v8.make_garbage_collected(s, .{
+                name: "Words", tag: GC_TAG, data: drops, drop: .Some(CppgcFunctions.drop()), references: 1, members: 1, weak_members: 1, words: 3,
+            })
+            object.wrap(s, p)
+            p.set_reference(s, 0, .Some(object.to_value()))
+            p.set_member(0, p)
+            p.set_weak_member(0, p)
+            assert p.get_word(0) == 0 && p.get_word(2) == 0
+            p.set_word(0, std.f64.to_bits(-1.5))
+            p.set_word(2, std.u64.MAX)
+            v8.Persistent.release(move p)
+            s.request_garbage_collection_for_testing()
+            assert counter_get(drops) == 0
+            assert object.get_wrapped_word(s, GC_TAG, 0) == .Some(std.f64.to_bits(-1.5))
+            assert object.get_wrapped_word(s, GC_TAG, 1) == .Some(0)
+            assert object.get_wrapped_word(s, GC_TAG, 2) == .Some(std.u64.MAX)
+            assert object.set_wrapped_word(s, GC_TAG, 1, 5)
+            assert object.get_wrapped_word(s, GC_TAG, 1) == .Some(5)
+
+            // Another tag, no object, and an object that can have none.
+            for other in [api_object(s), v8.Object.new(s)] {
+                assert other.get_wrapped_word(s, GC_TAG, 0) == .None
+                assert !other.set_wrapped_word(s, GC_TAG, 0, 1)
+            }
+            assert object.get_wrapped_word(s, 7, 0) == .None
+            assert !object.set_wrapped_word(s, 7, 0, 1)
+        }
+        assert counter_get(drops) == 1
+    }
+}
+
+// More than the 65,536 boxes that `std.hot` can have.
+test "cppgc_many_words" {
+    provide { v8.Sys } {
+        with_gc { s =>
+            let first = v8.make_garbage_collected(s, .{ name: "First", tag: GC_TAG, members: 1, words: 1 })
+            first.set_word(0, 0)
+            for i in 1..100_000u64 {
+                let next = v8.make_garbage_collected(s, .{ name: "Next", tag: GC_TAG, members: 1, words: 1 })
+                next.set_word(0, i)
+                if first.get_member(0) is .Some(rest) {
+                    next.set_member(0, rest)
+                    v8.Persistent.release(move rest)
+                }
+                first.set_member(0, next)
+                v8.Persistent.release(move next)
+            }
+            s.request_garbage_collection_for_testing()
+            let sum: u64 = 0
+            let at = first.share()
+            loop {
+                sum += at.get_word(0)
+                let .Some(next) = at.get_member(0) else { break }
+                v8.Persistent.release(move at)
+                at = move next
+            }
+            v8.Persistent.release(move at)
+            v8.Persistent.release(move first)
+            assert sum == 99_999 * 100_000 / 2
+        }
+    }
+}
+
 test "cppgc_wrong_tag" {
     provide { v8.Sys, CppgcFunctions } {
         with_context { s =>
