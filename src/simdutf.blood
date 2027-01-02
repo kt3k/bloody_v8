@@ -76,9 +76,14 @@ pub struct Base64Error {
     position: u64
 }
 
+/// The most bytes that decoding `input` can give. It counts characters and does not check them.
+pub fn Simdutf.maximal_binary_length_from_base64(input: [u8]) -> u64 needs { v8.Sys } {
+    v8.Sys.bv8_maximal_binary_length_from_base64(input)
+}
+
 /// Decodes base64. Like the web platform, it skips ASCII white space.
 pub fn Simdutf.base64_to_binary(input: [u8], options: v8.Base64Options, last: v8.LastChunkHandling) -> Result<Vec<u8>, v8.Base64Error> needs { v8.Sys } {
-    let out = Vec.zeroed_u8(v8.Sys.bv8_maximal_binary_length_from_base64(input))
+    let out = Vec.zeroed_u8(v8.Simdutf.maximal_binary_length_from_base64(input))
     let count: [u64; 1] = [0]
     let code = v8.Sys.bv8_base64_to_binary(input, mut out, base64_options(options), last_chunk(last), mut count)
     if code != 0 { return .Err(v8.Base64Error { code, position: count[0] }) }

@@ -1,0 +1,71 @@
+/// Entering an isolate from callbacks that V8 does not call.
+namespace v8_tests
+
+/// What a program gives to another library: the isolate and what the callback needs.
+linear struct NativeRequest { isolate: u64, context: v8.Global<v8.Context>, callback: v8.Global<v8.Function> }
+
+/// Stands for a callback of an event loop. It knows only what `data` refers to.
+@c_fn("bv8_test_native_callback")
+pub fn native_callback_impl(data: u64, status: i32) needs { v8.Sys, v8.RawIsolate } {
+    let done = std.hot.try_with_box<NativeRequest, bool>(data, |r: NativeRequest| {
+        v8.raw_isolate_scope(r.isolate) { s =>
+            let context = v8.Local.new(s, r.context)
+            s.enter(context) { s =>
+                let f = v8.Local.new(s, r.callback)
+                v8.Function.call(f, s, v8.undefined(s), [v8.Integer.new(s, status).to_value()]) is .Some(_)
+            }
+        }
+    })
+    assert done == .Some(true)
+}
+
+test "a native callback enters the isolate" {
+    provide { v8.Sys, v8.RawIsolate } {
+        let isolate = v8.Isolate.new(.{})
+        defer v8.Isolate.dispose(move isolate)
+        let address = isolate.as_raw_isolate_ptr()
+        let data = isolate.scope { s =>
+            assert s.as_raw_isolate_ptr() == address
+            let context = v8.Context.new(s)
+            s.enter(context) { s =>
+                let .Some(f) = eval(s, "globalThis.log = []; (status) => { log.push(status); Promise.resolve().then(() => log.push('microtask')) }") else { assert false }
+                let .Some(f) = v8.Function.try_from(f) else { assert false }
+                let request = NativeRequest { isolate: address, context: v8.Global.new(s, context), callback: v8.Global.new(s, f) }
+                match std.hot.try_box_new(move request) {
+                    .Ok(data) => data
+                    .Err(request) => {
+                        let NativeRequest { context, callback, .. } = move request
+                        v8.Global.reset(move context)
+                        v8.Global.reset(move callback)
+                        assert false
+                    }
+                }
+            }
+        }
+        // No scope is open here, as when an event loop runs.
+        native_callback_impl(data, 7)
+        native_callback_impl(data, -1)
+        let .Some(r) = std.hot.try_box_into_inner<NativeRequest>(data) else { assert false }
+        let NativeRequest { context, callback, .. } = move r
+        isolate.scope { s =>
+            let local = v8.Local.new(s, context)
+            s.enter(local) { s =>
+                assert is_true(s, "log.join() === '7,microtask,-1,microtask'")
+            }
+        }
+        v8.Global.reset(move context)
+        v8.Global.reset(move callback)
+    }
+}
+
+test "a failure leaves the isolate" {
+    provide { v8.Sys, v8.RawIsolate } {
+        let isolate = v8.Isolate.new(.{})
+        defer v8.Isolate.dispose(move isolate)
+        let address = isolate.as_raw_isolate_ptr()
+        let missing: Option<i32> = .None
+        let result = v8.raw_isolate_scope(address) { _s => missing.get()? } ?? 42
+        assert result == 42
+        // V8 refuses to dispose of an isolate that is still entered.
+    }
+}

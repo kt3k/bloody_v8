@@ -223,3 +223,28 @@ test "string_valueview" {
         }?
     }
 }
+
+// Ours.
+test "string_new_from_utf8" {
+    provide { v8.Sys } {
+        with_isolate { s =>
+            for new_type in [v8.NewStringType.Normal, v8.NewStringType.Internalized] {
+                for text in ["", "key", "世界 🦕"] {
+                    let l = v8.String.new_from_utf8(s, std.bytes.of_str(text), new_type).get()?
+                    assert v8.String.to_str_lossy(l, s) == text
+                }
+                let l = v8.String.new_from_utf8(s, [97, 255, 98], new_type).get()?
+                assert v8.String.to_str_lossy(l, s) == "a\u{FFFD}b"
+            }
+        }?
+    }
+}
+
+// Ours.
+test "maximal_binary_length_from_base64" {
+    provide { v8.Sys } {
+        assert v8.Simdutf.maximal_binary_length_from_base64([]) == 0
+        assert v8.Simdutf.maximal_binary_length_from_base64(std.bytes.of_str("SGVsbG8=")) >= 5
+        assert v8.Simdutf.maximal_binary_length_from_base64(std.bytes.of_str("SGVsbG8h")) == 6
+    }
+}

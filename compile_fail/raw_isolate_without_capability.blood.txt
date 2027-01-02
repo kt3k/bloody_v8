@@ -1,0 +1,6 @@
+// expect: service_wiring
+namespace compile_fail
+
+pub fn case(address: u64) needs { v8.Sys } {
+    v8.raw_isolate_scope(address) { _s => }
+}

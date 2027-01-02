@@ -161,7 +161,7 @@ NULL_RESULTS = {
     "bv8_property_descriptor_set",
     "StackTrace__CurrentStackTrace", "bv8_backing_store_new",
     "bv8_gc_upgrade", "bv8_gc_get_reference", "bv8_gc_get_member", "bv8_gc_get_weak_member",
-    "bv8_string_new_from_one_byte", "bv8_string_new_from_two_byte", "bv8_const_string_get",
+    "bv8_string_new_from_utf8", "bv8_string_new_from_one_byte", "bv8_string_new_from_two_byte", "bv8_const_string_get",
     "bv8_string_new_external_one_byte", "bv8_string_new_external_two_byte",
     "bv8_set_flags_from_command_line",
     "bv8_gc_unwrap", "bv8_session_wrap_object", "bv8_convert_protocol_message",

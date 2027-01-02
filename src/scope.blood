@@ -37,6 +37,9 @@ priv fn Scope.end<C>(move s: v8.Scope<C>) {
     let v8.Scope { .. } = move s
 }
 
+/// `Scope.end` for other files.
+priv fn end_scope<C>(move s: v8.Scope<C>) { Scope.end(move s) }
+
 priv fn Escape.end<T>(move out: v8.Escape<T>) {
     let v8.Escape { .. } = move out
 }

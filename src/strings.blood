@@ -1,4 +1,4 @@
-/// Strings in other encodings than UTF-8, and strings outside V8's heap.
+/// Strings from text in several encodings, and strings outside V8's heap.
 namespace v8
 
 /// How V8 stores a new string.
@@ -8,6 +8,11 @@ pub enum NewStringType {
     Normal
     /// V8 keeps one copy of equal strings. This makes property lookups with the string faster.
     Internalized
+}
+
+/// Makes a string from UTF-8. What is not valid UTF-8 becomes U+FFFD. `.None` means that it is too long.
+pub fn String.new_from_utf8<C>(s: v8.Scope<C>, text: [u8], new_type: v8.NewStringType) -> Option<v8.Local<v8.String>> needs { v8.Sys } {
+    wrap_option(s, v8.Sys.bv8_string_new_from_utf8(s.isolate, text, new_string_type(new_type)))
 }
 
 /// Makes a string from Latin-1 text. `.None` means that it is too long.

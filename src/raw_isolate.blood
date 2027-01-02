@@ -1,0 +1,38 @@
+/// Entering an isolate from a callback of another C library, such as an event loop.
+///
+/// V8 passes the isolate to its own callbacks. Another library passes only an integer or a pointer that
+/// the program gave it. Let it carry the address of the isolate, and open a scope with that.
+namespace v8
+
+/// Permission to enter an isolate by its address: `provide { v8.Sys, v8.RawIsolate }`.
+///
+/// The compiler cannot check how the program uses an address, so the program vouches that:
+///
+/// - the isolate still exists, and this is the thread that uses it;
+/// - no code makes handles through an outer scope of the isolate while the new scope is open. That
+///   holds if a callback opens the scope, because it has no outer scope at hand.
+pub extern service RawIsolate {
+    priv fn enter(address: u64) -> v8.IsolatePtr = "bv8_raw_isolate_enter"
+}
+
+/// The address of the isolate, for `v8.raw_isolate_scope`.
+pub fn Isolate.as_raw_isolate_ptr(isolate: v8.Isolate) -> u64 { isolate_address(isolate.ptr) }
+
+/// Like `Isolate.as_raw_isolate_ptr`, from inside a scope.
+pub fn Scope.as_raw_isolate_ptr<C>(s: v8.Scope<C>) -> u64 { isolate_address(s.isolate) }
+
+/// Enters the isolate at `address` and opens a handle scope, like `Isolate.scope`. See `v8.RawIsolate`
+/// for what the program must ensure. Traps if `address` is 0.
+///
+/// The scope has no context. Keep a `Global<Context>` for the callback and enter it.
+pub fn raw_isolate_scope<R: ?Discard>(address: u64, body: (mut v8.Scope<v8.NoContext>) -> R fails E) -> R needs { v8.Sys, v8.RawIsolate } fails E {
+    let isolate = v8.RawIsolate.enter(address)
+    defer v8.Sys.isolate_exit(isolate)
+    let buffer = v8.HandleScopeBuffer { a: 0, b: 0, c: 0 }
+    v8.Sys.handle_scope_construct(mut buffer, isolate)
+    defer v8.Sys.handle_scope_destruct(mut buffer)
+    let anchor = v8.Anchor { marker: 0 }
+    let s = v8.Scope<v8.NoContext> { isolate, context: v8.Raw { raw: 0 }, anchor, open: 0 }
+    defer end_scope(move s)
+    body(mut s)?
+}

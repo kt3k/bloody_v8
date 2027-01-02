@@ -1,0 +1,6 @@
+// expect: view_escapes
+namespace compile_fail
+
+pub fn case(address: u64) needs { v8.Sys, v8.RawIsolate } {
+    let _kept = v8.raw_isolate_scope(address) { s => v8.Integer.new(s, 1) }
+}

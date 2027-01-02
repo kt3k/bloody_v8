@@ -22,6 +22,7 @@ Out of scope for now: Windows, CRDTP and isolates that move between threads.
 | `v8` | Safe public API: `Isolate`, `Scope`, `Local<T>`, `Global<T>`, `Context`, ... |
 | `v8.Sys` | `extern service` declarations for the C ABI |
 | `v8.RawMemory` | `extern service` for memory shared by address |
+| `v8.RawIsolate` | `extern service` for entering an isolate by address |
 | `shim.c`, `inspector.c`, ... | Adapters where Blood cannot call the C ABI directly |
 | `stubs.c` | Stubs for unused hooks |
 | `librusty_v8.a` | V8 and rusty_v8's `binding.cc` |
@@ -131,6 +132,10 @@ checks that the compiler refuses it for the expected reason.
 - **Raw memory:** no `std.Unsafe`. Blood forbids it in downloaded packages. Pointer reads go
   through the C files or slices. Sharing memory by address cannot be checked, so it needs a second
   capability, `v8.RawMemory`, which a program must provide on purpose. **[verified]**
+- **Callbacks of other libraries:** V8 passes the isolate to its callbacks, but an event loop does not.
+  `v8.raw_isolate_scope` takes its address. The compiler cannot check that the isolate exists, that
+  the thread is right, or that no outer scope is in use, so this needs the capability
+  `v8.RawIsolate`. **[verified]**
 - **Garbage-collected objects:** Blood has no destructors or tracing that C++ could call. So an object
   is a C++ object with a `u64` for the program, a finalizer, and numbered members that the
   garbage collector traces. It also has a tag, by which the program tells its own types apart. **[verified]**

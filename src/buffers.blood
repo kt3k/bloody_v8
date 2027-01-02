@@ -4,6 +4,10 @@ namespace v8
 /// The longest `ArrayBuffer` and `SharedArrayBuffer` that V8 accepts, in bytes.
 pub const MAX_BYTE_LENGTH: u64 = 9_007_199_254_740_991
 
+/// V8 keeps the bytes of a typed array up to this size in its own heap until something asks for the
+/// buffer. It is 0, so never, in rusty_v8's build of V8: `v8_typed_array_max_size_in_heap` in its `.gn`.
+pub const TYPED_ARRAY_MAX_SIZE_IN_HEAP: u64 = 0
+
 /// A reference to the memory of an `ArrayBuffer` or `SharedArrayBuffer`.
 ///
 /// V8 counts the references, including those of the buffers, and frees the memory after the last

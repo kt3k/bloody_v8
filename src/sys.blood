@@ -640,6 +640,7 @@ pub extern service Sys {
     priv fn bv8_value_view_destruct(mut self_: ValueViewBuffer) = "bv8_value_view_destruct"
     priv fn bv8_value_view_copy_one_byte(self_: ValueViewBuffer, mut out: [u8]) = "bv8_value_view_copy_one_byte"
     priv fn bv8_value_view_copy_two_byte(self_: ValueViewBuffer, mut out: [u16]) = "bv8_value_view_copy_two_byte"
+    priv fn bv8_string_new_from_utf8(isolate: IsolatePtr, text: [u8], new_type: i32) -> Option<Raw> = "bv8_string_new_from_utf8"
     priv fn bv8_string_new_from_one_byte(isolate: IsolatePtr, units: [u8], new_type: i32) -> Option<Raw> = "bv8_string_new_from_one_byte"
     priv fn bv8_string_new_from_two_byte(isolate: IsolatePtr, units: [u16], new_type: i32) -> Option<Raw> = "bv8_string_new_from_two_byte"
     priv fn bv8_string_write(string: Raw, isolate: IsolatePtr, offset: u64, mut out: [u16]) -> u64 = "bv8_string_write"
