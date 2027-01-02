@@ -193,7 +193,7 @@ pub fn ExternalReference.fast_overloads(overloads: [v8.CFunction]) -> Vec<v8.Ext
 pub fn fast_callback_scope<R>(body: (mut v8.Scope<v8.InContext>) -> R) -> R needs { v8.Sys } {
     let isolate = v8.Sys.bv8_isolate_current()
     let anchor = v8.Anchor { marker: 0 }
-    callback_body(isolate, v8.Sys.isolate_get_current_context(isolate), anchor, body)
+    current_callback_body(isolate, anchor, body)
 }
 
 /// The handle for a `v8.Raw` parameter of the fast function that is running.

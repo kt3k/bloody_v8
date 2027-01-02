@@ -6,6 +6,9 @@ extern service FastFunctions {
     @c_symbol("bv8_test_slow")
     fn slow() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
 
+    @c_symbol("bv8_test_next_handle")
+    fn next_handle() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
+
     @c_symbol("bv8_test_slow_add")
     fn slow_add() -> std.ffi.CFn<fn(v8.FunctionCallbackInfo) -> ()>
 
@@ -52,6 +55,16 @@ extern service FastFunctions {
     fn numbers() -> std.ffi.CFn<fn(v8.Raw, bool, i32, i64, f32, f64) -> f64>
 }
 
+/// Like `v8::HandleScope`. The second field is where the next handle outside of this scope goes.
+@repr(C)
+struct RawHandleScope { isolate: u64, next: u64, limit: u64 }
+
+extern service RawHandleScopes {
+    fn current() -> u64 = "v8__Isolate__GetCurrent"
+    fn construct(mut scope: RawHandleScope, isolate: u64) = "v8__HandleScope__CONSTRUCT"
+    fn destruct(mut scope: RawHandleScope) = "v8__HandleScope__DESTRUCT"
+}
+
 /// Records which function ran.
 priv fn ran(s: v8.Scope<v8.InContext>, name: str) needs { v8.Sys } {
     set_global(s, "who", v8.String.new(s, name))
@@ -63,6 +76,14 @@ pub fn fast_test_slow(info: v8.FunctionCallbackInfo) needs { v8.Sys } {
         ran(s, "slow")
         rv.set_bool(false)
     }
+}
+
+@c_fn("bv8_test_next_handle")
+pub fn fast_test_next_handle(info: v8.FunctionCallbackInfo) needs { v8.Sys, RawHandleScopes } {
+    let scope = RawHandleScope { isolate: 0, next: 0, limit: 0 }
+    RawHandleScopes.construct(mut scope, RawHandleScopes.current())
+    RawHandleScopes.destruct(mut scope)
+    v8.callback_scope(info) { s, _args, rv => rv.set_double(scope.next.to_f64()) }
 }
 
 @c_fn("bv8_test_slow_add")
@@ -479,6 +500,26 @@ test "fast_calls_from_snapshot" {
                 "%OptimizeFunctionOnNextCall(f);
                  if (f(1, 2, arr) !== 5) throw 'unexpected';",
             )
+        }
+    }
+}
+
+// Not from rusty_v8. V8 opens no handle scope for a fast call.
+test "a fast call leaves no handles behind" {
+    provide { v8.Sys, FastFunctions } {
+        with_natives { s =>
+            fast_global(s, "func", FastFunctions.slow_add(), [v8.CFunction.new3(FastFunctions.add())])
+            let .Some(next_handle) = v8.Function.new(s, FastFunctions.next_handle()) else { assert false }
+            set_global(s, "nextHandle", next_handle)
+            slow_then_fast(
+                s,
+                "function f(x, y) { return func(x, y); }
+                 %PrepareFunctionForOptimization(f);
+                 f(1, 2);",
+                "%OptimizeFunctionOnNextCall(f);
+                 f(1, 2);",
+            )
+            assert is_true(s, "(() => { const before = nextHandle(); for (let i = 0; i < 100; i++) f(1, 2); return nextHandle() === before; })()")
         }
     }
 }

@@ -5,7 +5,7 @@ namespace v8
 /// Runs the body of a callback in the context that V8 is in.
 priv fn isolate_callback(anchor: v8.Anchor, body: (mut v8.Scope<v8.InContext>) -> ()) needs { v8.Sys } {
     let isolate = v8.Sys.bv8_isolate_current()
-    callback_body(isolate, v8.Sys.isolate_get_current_context(isolate), anchor, body)
+    current_callback_body(isolate, anchor, body)
 }
 
 // --- Promises ---

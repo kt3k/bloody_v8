@@ -251,6 +251,19 @@ priv fn callback_body<R: ?Discard>(isolate: v8.IsolatePtr, context: v8.Raw, anch
     body(mut s)
 }
 
+/// Like `callback_body`, in the context that V8 is in.
+///
+/// V8 makes a handle for that context, so the scope must be open first. Otherwise the handle stays until the
+/// scope around the callback ends. V8 opens none for a fast call, so a loop of them would pile up handles.
+priv fn current_callback_body<R: ?Discard>(isolate: v8.IsolatePtr, anchor: v8.Anchor, body: (mut v8.Scope<v8.InContext>) -> R) -> R needs { v8.Sys } {
+    let buffer = v8.HandleScopeBuffer { a: 0, b: 0, c: 0 }
+    v8.Sys.handle_scope_construct(mut buffer, isolate)
+    defer v8.Sys.handle_scope_destruct(mut buffer)
+    let s = v8.Scope<v8.InContext> { isolate, context: v8.Sys.isolate_get_current_context(isolate), anchor, open: 0 }
+    defer Scope.end(move s)
+    body(mut s)
+}
+
 /// Like `callback_body`, for a callback that V8 can call in no context at all.
 priv fn callback_body_without_context(isolate: v8.IsolatePtr, anchor: v8.Anchor, body: (mut v8.Scope<v8.NoContext>) -> ()) needs { v8.Sys } {
     let buffer = v8.HandleScopeBuffer { a: 0, b: 0, c: 0 }
@@ -296,7 +309,7 @@ pub fn callback_scope(
     let args = v8.FunctionCallbackArguments { info, anchor }
     let rv = v8.ReturnValue { slot: v8.ReturnSlot { slot: slot.raw } }
     defer ReturnValue.end(move rv)
-    callback_body(isolate, v8.Sys.isolate_get_current_context(isolate), anchor) { s => body(mut s, args, mut rv) }
+    current_callback_body(isolate, anchor) { s => body(mut s, args, mut rv) }
 }
 
 /// The number of arguments in the call.
@@ -379,7 +392,7 @@ priv fn property_scope(info: v8.PropertyCallbackInfo, anchor: v8.Anchor, body: (
     let slot = v8.Sys.property_callback_info_get_return_value(info)
     let rv = v8.ReturnValue { slot: v8.ReturnSlot { slot: slot.raw } }
     defer ReturnValue.end(move rv)
-    callback_body(isolate, v8.Sys.isolate_get_current_context(isolate), anchor) { s => body(mut s, mut rv) }
+    current_callback_body(isolate, anchor) { s => body(mut s, mut rv) }
 }
 
 /// Runs the body of a getter. Leave the value in the `ReturnValue`, or throw an exception.
