@@ -153,7 +153,8 @@ checks that the compiler refuses it for the expected reason.
   `v8.RawIsolate`. **[verified]**
 - **Garbage-collected objects:** Blood has no destructors or tracing that C++ could call. So an object
   is a C++ object with a `u64` for the program, a finalizer, and numbered members that the
-  garbage collector traces. It also has a tag, by which the program tells its own types apart. **[verified]**
+  garbage collector traces. Numbers can also be in the memory of the object, which needs no box of
+  `std.hot` and no finalizer. It also has a tag, by which the program tells its own types apart. **[verified]**
 - **Inspector and microtask queues:** handles are `linear`. Disposing of the isolate ends what they
   refer to, and the handles stay harmless. A `MicrotaskQueue` itself is only an address. Each use
   compares it with the living queues of the isolate. **[verified]**

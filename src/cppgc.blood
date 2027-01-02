@@ -10,7 +10,7 @@ pub struct GarbageCollected {
     name: str
     /// What `Local.unwrap` checks, so that it does not return an object of another kind.
     tag: u16
-    /// Your data. It can be a `std.hot` box.
+    /// Your data. It can be a `std.hot` box, of which a process can have 65,536. Prefer `words` for numbers.
     data: u64 = 0
     /// Gets `data` when the collector frees the object, at the latest when the isolate is disposed. It
     /// must not use V8.
@@ -21,6 +21,9 @@ pub struct GarbageCollected {
     members: u32 = 0
     /// How many slots it has for other objects that it does not keep alive.
     weak_members: u32 = 0
+    /// How many numbers the object holds in its own memory. They start at 0 and need no `drop`. Use
+    /// `std.f64.to_bits` and `std.f64.from_bits` to keep an `f64` in one.
+    words: u32 = 0
 }
 
 /// Keeps a garbage-collected object alive, and gives access to it.
@@ -49,7 +52,7 @@ priv fn persistent_option(ptr: Option<v8.PersistentPtr>) -> Option<v8.Persistent
 
 /// Makes an object in the heap of the isolate.
 pub fn make_garbage_collected<C>(s: v8.Scope<C>, object: v8.GarbageCollected) -> v8.Persistent needs { v8.Sys } {
-    v8.Persistent { ptr: v8.Sys.bv8_gc_new(s.isolate, object.name, object.data, object.drop, object.tag.to_u32(), object.references, object.members, object.weak_members) }
+    v8.Persistent { ptr: v8.Sys.bv8_gc_new(s.isolate, object.name, object.data, object.drop, object.tag.to_u32(), object.references, object.members, object.weak_members, object.words) }
 }
 
 /// Whether the isolate of the object still exists.
@@ -80,6 +83,16 @@ pub fn Persistent.data(p: v8.Persistent) -> u64 needs { v8.Sys } {
 /// `GarbageCollected.tag`.
 pub fn Persistent.tag(p: v8.Persistent) -> u16 needs { v8.Sys } {
     v8.Sys.bv8_gc_tag(p.ptr).to_u16()
+}
+
+/// The number at `index`, which must be less than `GarbageCollected.words`. Traps if it is not.
+pub fn Persistent.get_word(p: v8.Persistent, index: u32) -> u64 needs { v8.Sys } {
+    v8.Sys.bv8_gc_get_word(p.ptr, index)
+}
+
+/// Sets what `Persistent.get_word` returns.
+pub fn Persistent.set_word(p: v8.Persistent, index: u32, value: u64) needs { v8.Sys } {
+    v8.Sys.bv8_gc_set_word(p.ptr, index, value)
 }
 
 /// Refers to `value` from the slot at `index`, or empties the slot. Traps if there is no such slot.
@@ -149,6 +162,17 @@ pub fn Local.wrap<T: v8.IsObject, C>(o: v8.Local<T>, s: v8.Scope<C>, object: v8.
 /// The object that `Local.wrap` put behind `o`. `.None` means that there is none, or one with another
 /// tag.
 pub fn Local.unwrap<T: v8.IsObject, C>(o: v8.Local<T>, s: v8.Scope<C>, tag: u16) -> Option<v8.Persistent> needs { v8.Sys } {
-    if !o.is_api_wrapper() { return .None }
     persistent_option(v8.Sys.bv8_gc_unwrap(s.isolate, o.raw, tag.to_u32()))
+}
+
+/// `Persistent.get_word` of the object behind `o`. This is faster than `Local.unwrap`, which has to keep
+/// the object alive. `.None` means the same as there.
+pub fn Local.get_wrapped_word<T: v8.IsObject, C>(o: v8.Local<T>, s: v8.Scope<C>, tag: u16, index: u32) -> Option<u64> needs { v8.Sys } {
+    let word: [u64; 1] = [0]
+    if v8.Sys.bv8_gc_wrapper_get_word(s.isolate, o.raw, tag.to_u32(), index, mut word) { .Some(word[0]) } else { .None }
+}
+
+/// `Persistent.set_word` of the object behind `o`. Returns false where `Local.unwrap` returns `.None`.
+pub fn Local.set_wrapped_word<T: v8.IsObject, C>(o: v8.Local<T>, s: v8.Scope<C>, tag: u16, index: u32, value: u64) -> bool needs { v8.Sys } {
+    v8.Sys.bv8_gc_wrapper_set_word(s.isolate, o.raw, tag.to_u32(), index, value)
 }

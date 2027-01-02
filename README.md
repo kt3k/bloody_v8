@@ -75,7 +75,7 @@ custom platforms, microtask queues, simdutf and ICU settings. Four of them diffe
   scope with `v8.raw_isolate_scope`. It needs the capability `v8.RawIsolate`, because the program
   vouches that the isolate exists and that the thread is right.
 - **Traced references.** An object in V8's garbage-collected heap has numbered members and references
-  instead of fields of type `Member` and `TracedReference`.
+  instead of fields of type `Member` and `TracedReference`, and numbered words for plain numbers.
 
 `Intl` needs the data of ICU 78, which V8 does not contain. Pass the contents of `icudtl.dat` to
 `v8.Icu.set_common_data_78` before you make an isolate. The `deno_core_icudata` crate, version 0.78,
