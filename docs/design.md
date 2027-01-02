@@ -74,6 +74,8 @@ The differences are in the C files, so the Blood code is the same everywhere. **
 - **C runtime.** V8's objects ask for the static runtime, and Blood links the dynamic one.
   `tools/fetch-v8.sh` blanks that request in the archive. Both runtimes in one program would have
   two heaps.
+- **Unpacking.** Blood runs the first `tar` in PATH. Git Bash has GNU tar there, which takes the `C:` of
+  a path for a host name and hangs, so CI runs the tests from PowerShell.
 - **Locks and virtual tables.** `lock.c` uses `SRWLOCK`, and a virtual table written in C has one
   destructor entry instead of two.
 
