@@ -30,7 +30,7 @@ void v8__IdleTask__DELETE(V8IdleTask *);
 
 /* --- The life of V8 ----------------------------------------------------------------------- */
 
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static Lock lock = LOCK_INITIALIZER;
 static enum { NEW, INITIALIZED, DISPOSED, PLATFORM_DISPOSED } state;
 static Platform *platform;
 /* How many isolates and other objects that need V8 exist. */
@@ -48,7 +48,7 @@ static void fail(const char *message) {
 }
 
 void bv8_initialize(void) {
-  pthread_mutex_lock(&lock);
+  lock_acquire(&lock);
   if (state > INITIALIZED) fail("V8 was disposed, which is final");
   if (state == NEW) {
     /* Unprotected: Blood threads that create isolates need not descend from this one. */
@@ -57,34 +57,34 @@ void bv8_initialize(void) {
     v8__V8__Initialize();
     state = INITIALIZED;
   }
-  pthread_mutex_unlock(&lock);
+  lock_release(&lock);
 }
 
 /* Takes `next`. Returns false if V8 already has a platform. */
 bool bv8_initialize_platform(Platform *next) {
-  pthread_mutex_lock(&lock);
+  lock_acquire(&lock);
   bool ok = !platform && state == NEW;
   if (ok) platform = next;
-  pthread_mutex_unlock(&lock);
+  lock_release(&lock);
   if (!ok) v8__Platform__DELETE(next);
   return ok;
 }
 
 /* Returns false if something still needs V8. */
 bool bv8_dispose(void) {
-  pthread_mutex_lock(&lock);
+  lock_acquire(&lock);
   bool ok = state == INITIALIZED && !atomic_load(&users);
   if (ok) {
     v8__V8__Dispose();
     state = DISPOSED;
   }
-  pthread_mutex_unlock(&lock);
+  lock_release(&lock);
   return ok;
 }
 
 /* Returns false if V8 was not disposed. */
 bool bv8_dispose_platform(void) {
-  pthread_mutex_lock(&lock);
+  lock_acquire(&lock);
   bool ok = state == DISPOSED;
   if (ok) {
     v8__V8__DisposePlatform();
@@ -92,16 +92,16 @@ bool bv8_dispose_platform(void) {
     platform = NULL;
     state = PLATFORM_DISPOSED;
   }
-  pthread_mutex_unlock(&lock);
+  lock_release(&lock);
   return ok;
 }
 
 /* Returns false once V8 is initialized, because V8 freezes its flags then. */
 bool bv8_set_flags(const char *flags, size_t length) {
-  pthread_mutex_lock(&lock);
+  lock_acquire(&lock);
   bool ok = state == NEW;
   if (ok) v8__V8__SetFlagsFromString(flags, length);
-  pthread_mutex_unlock(&lock);
+  lock_release(&lock);
   return ok;
 }
 
@@ -115,10 +115,10 @@ Bytes *bv8_set_flags_from_command_line(const char *arguments, size_t length) {
   char **list = allocate(((size_t)count + 1) * sizeof(char *));
   char *next = copy;
   for (int i = 0; i < count; i++, next += strlen(next) + 1) list[i] = next;
-  pthread_mutex_lock(&lock);
+  lock_acquire(&lock);
   bool ok = state == NEW;
   if (ok) v8__V8__SetFlagsFromCommandLine(&count, list, NULL);
-  pthread_mutex_unlock(&lock);
+  lock_release(&lock);
   size_t used = 0;
   for (int i = 0; ok && i < count; i++) {
     size_t size = strlen(list[i]) + 1;

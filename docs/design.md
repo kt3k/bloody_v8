@@ -3,8 +3,8 @@
 bloody_v8 gives Blood programs the V8 C++ API, with an API shape close to rusty_v8.
 
 Status: all milestones are done, with Blood 0.0.28 and rusty_v8 158.1.0. CI runs the tests on
-Linux x86-64, Linux arm64 and macOS arm64. Statements marked **[verified]** were tested at least on
-Linux x86-64. The rest is still a plan.
+Linux x86-64, Linux arm64, macOS arm64 and Windows x86-64. Statements marked **[verified]** were
+tested at least on Linux x86-64. The rest is still a plan.
 
 ## Goals
 
@@ -13,7 +13,7 @@ Linux x86-64. The rest is still a plan.
 3. Reject handle misuse at compile time, as rusty_v8 does.
 4. Let users add the package without building V8.
 
-Out of scope for now: Windows, CRDTP and isolates that move between threads.
+Out of scope for now: CRDTP and isolates that move between threads.
 
 ## Layers
 
@@ -61,8 +61,21 @@ A separate project can add the repository as a Git dependency and link V8 from a
 **[verified]** The releases named `native-v*` hold only these archives; they are not versions of the
 package.
 
-Targets: `linux-x64`, `linux-arm64` and `macos-arm64`. Building V8 from source in CI can
+Targets: `linux-x64`, `linux-arm64`, `macos-arm64` and `windows-x64`. Building V8 from source in CI can
 come later, when we need different build flags.
+
+### Windows
+
+The differences are in the C files, so the Blood code is the same everywhere. **[verified]**
+
+- **Returned handles.** MSVC returns a `v8::MaybeLocal` through a hidden pointer. Callbacks that return
+  one go through `thunks.c`, so that the program writes the same `@c_fn` on every system. Each kind
+  has room for 64 different callbacks.
+- **C runtime.** V8's objects ask for the static runtime, and Blood links the dynamic one.
+  `tools/fetch-v8.sh` blanks that request in the archive. Both runtimes in one program would have
+  two heaps.
+- **Locks and virtual tables.** `lock.c` uses `SRWLOCK`, and a virtual table written in C has one
+  destructor entry instead of two.
 
 ## Safe API
 
@@ -165,7 +178,7 @@ A Blood trap inside a callback ends the process, as a panic does in rusty_v8. **
 
 ## Milestones
 
-1. **Foundation.** Done: three targets, prebuilt archives and CI.
+1. **Foundation.** Done: four targets, prebuilt archives and CI.
 2. **Core.** Done: platform, `Isolate`, scopes, `Local`, `Global`, `Context`, `Script`, `TryCatch`,
    primitives and strings, with compile-fail tests for the scope rules.
 3. **Embedding.** Done: `Object`, `Array`, `Function`, templates, callbacks, accessors,

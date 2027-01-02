@@ -32,7 +32,7 @@ typedef struct Overloads {
   CFunction functions[];
 } Overloads;
 
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static Lock lock = LOCK_INITIALIZER;
 static Signature *signatures;
 static Overloads *all_overloads;
 
@@ -44,7 +44,7 @@ uint64_t bv8_fast_type_info(const uint8_t *types, size_t length, bool bigint) {
   const CTypeInfo *infos = (const CTypeInfo *)types;
   uint32_t count = (uint32_t)(length / sizeof(CTypeInfo)) - 1;
   size_t size = count * sizeof(CTypeInfo);
-  pthread_mutex_lock(&lock);
+  lock_acquire(&lock);
   Signature *self = signatures;
   while (self && !(self->info.argument_count == count && self->info.int64_representation == bigint &&
                    !memcmp(&self->info.return_info, infos, sizeof(CTypeInfo)) &&
@@ -58,7 +58,7 @@ uint64_t bv8_fast_type_info(const uint8_t *types, size_t length, bool bigint) {
     self->next = signatures;
     signatures = self;
   }
-  pthread_mutex_unlock(&lock);
+  lock_release(&lock);
   return (uintptr_t)&self->info;
 }
 
@@ -68,7 +68,7 @@ uint64_t bv8_fast_type_info(const uint8_t *types, size_t length, bool bigint) {
 uint64_t bv8_fast_overloads(const uint64_t *pairs, size_t length) {
   _Static_assert(sizeof(CFunction) == 2 * sizeof(uint64_t), "`v8::CFunction` has two pointers");
   size_t count = length / 2, size = count * sizeof(CFunction);
-  pthread_mutex_lock(&lock);
+  lock_acquire(&lock);
   Overloads *self = all_overloads;
   while (self && !(self->count == count && !memcmp(self->functions, pairs, size))) self = self->next;
   if (!self) {
@@ -78,7 +78,7 @@ uint64_t bv8_fast_overloads(const uint64_t *pairs, size_t length) {
     self->next = all_overloads;
     all_overloads = self;
   }
-  pthread_mutex_unlock(&lock);
+  lock_release(&lock);
   return (uintptr_t)self->functions;
 }
 

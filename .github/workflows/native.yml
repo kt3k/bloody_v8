@@ -22,11 +22,15 @@ jobs:
           - { target: linux-x64, os: ubuntu-24.04 }
           - { target: linux-arm64, os: ubuntu-24.04-arm }
           - { target: macos-arm64, os: macos-15 }
+          # Only archives are made, so this needs no Windows tools.
+          - { target: windows-x64, os: ubuntu-24.04, cross: x86_64-pc-windows-msvc }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - run: tools/fetch-v8.sh
+      - if: matrix.cross
+        run: rustup target add ${{ matrix.cross }}
+      - run: tools/fetch-v8.sh ${{ matrix.cross && matrix.target }}
       - run: tools/package-native.py "$TARGET" "bloody_v8-native-$TARGET.tar.gz"
         env:
           TARGET: ${{ matrix.target }}

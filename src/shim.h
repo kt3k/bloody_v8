@@ -2,12 +2,27 @@
 #ifndef BLOODY_V8_SHIM_H
 #define BLOODY_V8_SHIM_H
 #include <limits.h>
-#include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* A lock that one thread holds at a time. A thread must not take it twice. */
+#ifdef _WIN32
+typedef struct {
+  void *word;
+} Lock;
+#define LOCK_INITIALIZER {NULL}
+#else
+#include <pthread.h>
+typedef pthread_mutex_t Lock;
+#define LOCK_INITIALIZER PTHREAD_MUTEX_INITIALIZER
+#endif
+void lock_init(Lock *);
+void lock_destroy(Lock *);
+void lock_acquire(Lock *);
+void lock_release(Lock *);
 
 typedef struct Isolate Isolate;
 typedef struct Platform Platform;

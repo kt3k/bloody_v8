@@ -155,8 +155,9 @@ void bv8_execution_scope_destruct(ExecutionScope *self, bool allow) {
 
 typedef Handle (*ResolveModuleCallback)(Handle context, Handle specifier, Handle attributes,
                                         Handle referrer);
-int v8__Module__InstantiateModule(Handle, Handle context, ResolveModuleCallback,
-                                  ResolveModuleCallback source);
+/* In thunks.c. */
+int module_instantiate(Handle module, Handle context, ResolveModuleCallback resolve,
+                       ResolveModuleCallback resolve_source);
 Handle v8__String__NewFromUtf8(Isolate *, const char *, int type, int length);
 Handle v8__Exception__SyntaxError(Handle message);
 Handle v8__Isolate__ThrowException(Isolate *, Handle);
@@ -173,8 +174,8 @@ static Handle refuse_source(Handle context, Handle specifier, Handle attributes,
 
 int bv8_module_instantiate(Handle module, Handle context, ResolveModuleCallback resolve,
                            ResolveModuleCallback resolve_source_or_null) {
-  return v8__Module__InstantiateModule(
-      module, context, resolve, resolve_source_or_null ? resolve_source_or_null : refuse_source);
+  return module_instantiate(module, context, resolve,
+                            resolve_source_or_null ? resolve_source_or_null : refuse_source);
 }
 
 /* The name of this function in rusty_v8 breaks its rule for names. */

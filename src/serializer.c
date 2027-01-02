@@ -30,7 +30,7 @@ bool v8__ValueDeserializer__ReadRawBytes(void *, size_t, const void **);
 
 /* Counts references, and locks, because its users can be on different threads. */
 typedef struct {
-  pthread_mutex_t lock;
+  Lock lock;
   size_t references;
   SharedPtr *stores;
   size_t store_count;
@@ -40,7 +40,8 @@ typedef struct {
 
 SharedTable *bv8_shared_table_new(void) {
   SharedTable *self = calloc(1, sizeof(SharedTable));
-  if (!self || pthread_mutex_init(&self->lock, NULL)) abort();
+  if (!self) abort();
+  lock_init(&self->lock);
   self->references = 1;
   v8_retain();
   return self;
@@ -48,23 +49,23 @@ SharedTable *bv8_shared_table_new(void) {
 
 static SharedTable *table_retain(SharedTable *self) {
   if (!self) return NULL;
-  pthread_mutex_lock(&self->lock);
+  lock_acquire(&self->lock);
   self->references++;
-  pthread_mutex_unlock(&self->lock);
+  lock_release(&self->lock);
   return self;
 }
 
 void bv8_shared_table_release(SharedTable *self) {
-  pthread_mutex_lock(&self->lock);
+  lock_acquire(&self->lock);
   size_t left = --self->references;
-  pthread_mutex_unlock(&self->lock);
+  lock_release(&self->lock);
   if (left) return;
   for (size_t i = 0; i < self->store_count; i++)
     std__shared_ptr__v8__BackingStore__reset(&self->stores[i]);
   for (size_t i = 0; i < self->module_count; i++) v8__CompiledWasmModule__DELETE(self->modules[i]);
   free(self->stores);
   free(self->modules);
-  pthread_mutex_destroy(&self->lock);
+  lock_destroy(&self->lock);
   free(self);
   v8_release();
 }
@@ -79,7 +80,7 @@ static void *grow(void *items, size_t count, size_t size) {
 
 static uint32_t table_add_store(SharedTable *self, SharedPtr store) {
   BackingStore *target = std__shared_ptr__v8__BackingStore__get(&store);
-  pthread_mutex_lock(&self->lock);
+  lock_acquire(&self->lock);
   size_t id = 0;
   while (id < self->store_count && std__shared_ptr__v8__BackingStore__get(&self->stores[id]) != target)
     id++;
@@ -89,16 +90,16 @@ static uint32_t table_add_store(SharedTable *self, SharedPtr store) {
     self->stores = grow(self->stores, id, sizeof(SharedPtr));
     self->stores[self->store_count++] = store;
   }
-  pthread_mutex_unlock(&self->lock);
+  lock_release(&self->lock);
   return (uint32_t)id;
 }
 
 static uint32_t table_add_module(SharedTable *self, CompiledWasmModule *module) {
-  pthread_mutex_lock(&self->lock);
+  lock_acquire(&self->lock);
   size_t id = self->module_count;
   self->modules = grow(self->modules, id, sizeof(CompiledWasmModule *));
   self->modules[self->module_count++] = module;
-  pthread_mutex_unlock(&self->lock);
+  lock_release(&self->lock);
   return (uint32_t)id;
 }
 
@@ -295,10 +296,10 @@ Handle v8__ValueDeserializer__Delegate__GetSharedArrayBufferFromId(Deserializer 
                                                                    Isolate *isolate, uint32_t id) {
   Handle result = NULL;
   if (self->table) {
-    pthread_mutex_lock(&self->table->lock);
+    lock_acquire(&self->table->lock);
     if (id < self->table->store_count)
       result = v8__SharedArrayBuffer__New__with_backing_store(isolate, &self->table->stores[id]);
-    pthread_mutex_unlock(&self->table->lock);
+    lock_release(&self->table->lock);
   }
   if (!result) throw_error(isolate, READ_ERROR);
   return result;
@@ -308,10 +309,10 @@ Handle v8__ValueDeserializer__Delegate__GetWasmModuleFromId(Deserializer *self, 
                                                             uint32_t id) {
   Handle result = NULL;
   if (self->table) {
-    pthread_mutex_lock(&self->table->lock);
+    lock_acquire(&self->table->lock);
     if (id < self->table->module_count)
       result = v8__WasmModuleObject__FromCompiledModule(isolate, self->table->modules[id]);
-    pthread_mutex_unlock(&self->table->lock);
+    lock_release(&self->table->lock);
   }
   if (!result) throw_error(isolate, READ_ERROR);
   return result;

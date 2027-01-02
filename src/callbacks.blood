@@ -94,7 +94,7 @@ pub fn Scope.set_host_import_module_dynamically_callback<C>(
     s: v8.Scope<C>,
     callback: std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>,
 ) needs { v8.Sys } {
-    v8.Sys.isolate_set_host_import_module_dynamically_callback(s.isolate, callback)
+    v8.Sys.bv8_isolate_set_host_import_module_dynamically_callback(s.isolate, callback)
 }
 
 /// What `import()` asks for.
@@ -135,7 +135,7 @@ pub fn Scope.set_host_import_module_with_phase_dynamically_callback<C>(
     s: v8.Scope<C>,
     callback: std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw, i32, v8.Raw) -> Option<v8.Raw>>,
 ) needs { v8.Sys } {
-    v8.Sys.isolate_set_host_import_module_with_phase_dynamically_callback(s.isolate, callback)
+    v8.Sys.bv8_isolate_set_host_import_module_with_phase_dynamically_callback(s.isolate, callback)
 }
 
 /// Like `dynamic_import_scope`. The promise is for the source object, or for the namespace of the
@@ -218,7 +218,7 @@ pub fn Scope.set_capture_stack_trace_for_uncaught_exceptions<C>(s: v8.Scope<C>, 
 /// Calls `callback` for the value of an error's `stack` property. Write its body with
 /// `v8.prepare_stack_trace_scope`.
 pub fn Scope.set_prepare_stack_trace_callback<C>(s: v8.Scope<C>, callback: std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>) needs { v8.Sys } {
-    v8.Sys.isolate_set_prepare_stack_trace_callback(s.isolate, callback)
+    v8.Sys.bv8_isolate_set_prepare_stack_trace_callback(s.isolate, callback)
 }
 
 /// The body gets the error and an array of `CallSite` objects. It leaves the value of `stack` in the

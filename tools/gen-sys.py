@@ -18,9 +18,9 @@ Isolate: GetCurrentContext GetEnteredOrMicrotaskContext GetMicrotasksPolicy SetM
   PerformMicrotaskCheckpoint EnqueueMicrotask ThrowException TerminateExecution
   IsExecutionTerminating CancelTerminateExecution Enter Exit LowMemoryNotification
   RequestGarbageCollectionForTesting ClearKeptObjects HasPendingBackgroundTasks
-  SetAllowWasmCodeGenerationCallback SetHostImportModuleWithPhaseDynamicallyCallback
-  SetWasmAsyncResolvePromiseCallback GetCurrentHostDefinedOptions GetDataFromSnapshotOnce SetPromiseHook SetPrepareStackTraceCallback
-  SetHostInitializeImportMetaObjectCallback SetHostImportModuleDynamicallyCallback
+  SetAllowWasmCodeGenerationCallback
+  SetWasmAsyncResolvePromiseCallback GetCurrentHostDefinedOptions GetDataFromSnapshotOnce SetPromiseHook
+  SetHostInitializeImportMetaObjectCallback
   GetHeapStatistics NumberOfHeapSpaces AdjustAmountOfExternalAllocatedMemory SetIdle
   DateTimeConfigurationChangeNotification AddMessageListener SetCaptureStackTraceForUncaughtExceptions SetWasmStreamingCallback
 HandleScope: CONSTRUCT DESTRUCT
@@ -96,7 +96,7 @@ UnboundScript: BindToCurrentContext ScriptId GetSourceMappingURL GetSourceURL
 UnboundModuleScript: GetSourceMappingURL GetSourceURL
 Module: GetStatus GetException GetModuleRequests SourceOffsetToLocation GetModuleNamespace GetModuleNamespace2 EvaluateForImportDefer
   GetIdentityHash ScriptId Evaluate IsGraphAsync IsSourceTextModule IsSyntheticModule
-  CreateSyntheticModule SetSyntheticModuleExport HasTopLevelAwait GetUnboundModuleScript
+  SetSyntheticModuleExport HasTopLevelAwait GetUnboundModuleScript
 ScriptCompiler: CachedDataVersionTag
 ModuleRequest: GetSpecifier GetPhase GetSourceOffset GetImportAttributes
 ArrayBuffer: New__with_byte_length ByteLength Detach IsDetachable WasDetached MaybeNew
@@ -131,7 +131,7 @@ TYPED_ARRAYS = [
     "Int32Array", "Float16Array", "Float32Array", "Float64Array", "BigUint64Array", "BigInt64Array",
 ]
 FREE = ["Null", "Undefined"]
-C_FILES = ["shim.c", "serializer.c", "fast_api.c", "cppgc.c", "heap.c", "inspector.c", "strings.c", "platform.c", "context.c"]
+C_FILES = ["shim.c", "serializer.c", "fast_api.c", "cppgc.c", "heap.c", "inspector.c", "strings.c", "platform.c", "context.c", "thunks.c"]
 
 # Pointer parameters that may be NULL, besides those named `*_or_null`.
 NULLABLE = {
@@ -202,7 +202,7 @@ CALLBACKS = {
     "AccessorNameGetterCallback": "std.ffi.CFn<fn(v8.Raw, v8.PropertyCallbackInfo) -> ()>",
     "RustAccessorNameSetterCallback":
         "std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.PropertyCallbackInfo) -> ()>",
-    "Module::SyntheticModuleEvaluationSteps":
+    "SyntheticModuleEvaluationSteps":
         "std.ffi.CFn<fn(v8.Raw, v8.Raw) -> Option<v8.Raw>>",
     "ResolveModuleCallback":
         "std.ffi.CFn<fn(v8.Raw, v8.Raw, v8.Raw, v8.Raw) -> Option<v8.Raw>>",

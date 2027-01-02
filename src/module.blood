@@ -33,7 +33,7 @@ pub fn Module.create_synthetic_module<C>(
     steps: std.ffi.CFn<fn(v8.Raw, v8.Raw) -> Option<v8.Raw>>,
 ) -> v8.Local<v8.Module> needs { v8.Sys } {
     let names = raws(export_names)
-    wrap(s, v8.Sys.module_create_synthetic_module(s.isolate, name.raw, names.len(), names, steps))
+    wrap(s, v8.Sys.bv8_module_create_synthetic(s.isolate, name.raw, names.len(), names, steps))
 }
 
 pub fn Module.set_synthetic_module_export<C, V: v8.IsValue>(

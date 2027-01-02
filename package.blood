@@ -27,11 +27,15 @@ Package {
             }
         ]
         common: Link {
-            c_sources: ["src/shim.c", "src/serializer.c", "src/fast_api.c", "src/cppgc.c", "src/heap.c", "src/inspector.c", "src/strings.c", "src/platform.c", "src/context.c", "src/raw_memory.c", "src/raw_isolate.c", "src/stubs.c"]
+            c_sources: ["src/shim.c", "src/serializer.c", "src/fast_api.c", "src/cppgc.c", "src/heap.c", "src/inspector.c", "src/strings.c", "src/platform.c", "src/context.c", "src/raw_memory.c", "src/raw_isolate.c", "src/thunks.c", "src/lock.c", "src/stubs.c"]
             c_flags: ["-std=c11", "-O2", "-Wall", "-Wextra"]
             libs: ["rusty_v8", "bloody_v8_temporal"]
         }
         macos: Link { frameworks: ["CoreFoundation"] }
+        // V8, the Rust standard library and libc++ need these.
+        windows: Link {
+            libs: ["winmm", "dbghelp", "advapi32", "userenv", "ws2_32", "bcrypt", "ntdll", "synchronization", "msvcprt"]
+        }
         linux: Link { libs: ["dl", "m"], ld_flags: ["-pthread"] }
     }
 }

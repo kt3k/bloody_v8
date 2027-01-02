@@ -124,28 +124,28 @@ void bv8_remove_gc_callback(Isolate *isolate, bool epilogue, GCCallback callback
 /* The lock keeps the isolate alive while another thread uses it. */
 struct Remote {
   atomic_size_t references;
-  pthread_mutex_t lock;
+  Lock lock;
   Isolate *isolate; /* NULL once the isolate is being disposed. */
 };
 
 Remote *remote_new(Isolate *isolate) {
   Remote *self = allocate(sizeof(Remote));
   atomic_init(&self->references, 1);
-  if (pthread_mutex_init(&self->lock, NULL)) abort();
+  lock_init(&self->lock);
   self->isolate = isolate;
   return self;
 }
 
 static void remote_release(Remote *self) {
   if (atomic_fetch_sub(&self->references, 1) > 1) return;
-  pthread_mutex_destroy(&self->lock);
+  lock_destroy(&self->lock);
   free(self);
 }
 
 void remote_close(Remote *self) {
-  pthread_mutex_lock(&self->lock);
+  lock_acquire(&self->lock);
   self->isolate = NULL;
-  pthread_mutex_unlock(&self->lock);
+  lock_release(&self->lock);
   remote_release(self);
 }
 
@@ -164,32 +164,32 @@ void bv8_remote_release(Remote *self) { remote_release(self); }
 
 /* Each of these returns false if the isolate is gone. */
 bool bv8_remote_terminate_execution(Remote *self) {
-  pthread_mutex_lock(&self->lock);
+  lock_acquire(&self->lock);
   bool ok = self->isolate;
   if (ok) v8__Isolate__TerminateExecution(self->isolate);
-  pthread_mutex_unlock(&self->lock);
+  lock_release(&self->lock);
   return ok;
 }
 
 bool bv8_remote_cancel_terminate_execution(Remote *self) {
-  pthread_mutex_lock(&self->lock);
+  lock_acquire(&self->lock);
   bool ok = self->isolate;
   if (ok) v8__Isolate__CancelTerminateExecution(self->isolate);
-  pthread_mutex_unlock(&self->lock);
+  lock_release(&self->lock);
   return ok;
 }
 
 bool bv8_remote_is_execution_terminating(Remote *self) {
-  pthread_mutex_lock(&self->lock);
+  lock_acquire(&self->lock);
   bool terminating = self->isolate && v8__Isolate__IsExecutionTerminating(self->isolate);
-  pthread_mutex_unlock(&self->lock);
+  lock_release(&self->lock);
   return terminating;
 }
 
 bool bv8_remote_request_interrupt(Remote *self, InterruptCallback callback, uint64_t user_data) {
-  pthread_mutex_lock(&self->lock);
+  lock_acquire(&self->lock);
   bool ok = self->isolate;
   if (ok) v8__Isolate__RequestInterrupt(self->isolate, callback, pointer(user_data));
-  pthread_mutex_unlock(&self->lock);
+  lock_release(&self->lock);
   return ok;
 }

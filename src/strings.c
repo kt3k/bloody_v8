@@ -1,4 +1,3 @@
-#define _POSIX_C_SOURCE 200809L /* posix_memalign */
 /* Strings in other encodings, strings outside V8's heap, and the parts of simdutf and ICU that
  * embedders need. */
 #include <limits.h>
@@ -152,10 +151,14 @@ static void const_shared_memory(const ConstString *self, void *recorder) {
 static const char *const_data(const ConstString *self) { return self->data; }
 static size_t const_length(const ConstString *self) { return self->length; }
 
-/* In the order of the C++ classes. An object points past `type_info`. */
+/* In the order of the C++ classes. An object points past `type_info`. Only MSVC's classes have a single
+ * entry for the destructor. */
 static const struct {
   const void *type_info;
-  void (*complete_destructor)(const ConstString *), (*deleting_destructor)(const ConstString *);
+  void (*destructor)(const ConstString *);
+#ifndef _WIN32
+  void (*deleting_destructor)(const ConstString *);
+#endif
   bool (*is_cacheable)(const ConstString *);
   void (*unaccount)(const ConstString *, Isolate *);
   size_t (*estimate_memory_usage)(const ConstString *);
@@ -164,8 +167,19 @@ static const struct {
   const char *(*data)(const ConstString *);
   size_t (*length)(const ConstString *);
 } const_methods = {
-    NULL, const_nothing, const_nothing, const_is_cacheable, const_unaccount, const_memory,
-    const_shared_memory, const_nothing, const_nothing, const_nothing, const_data, const_length,
+    .destructor = const_nothing,
+#ifndef _WIN32
+    .deleting_destructor = const_nothing,
+#endif
+    .is_cacheable = const_is_cacheable,
+    .unaccount = const_unaccount,
+    .estimate_memory_usage = const_memory,
+    .estimate_shared_memory_usage = const_shared_memory,
+    .dispose = const_nothing,
+    .lock = const_nothing,
+    .unlock = const_nothing,
+    .data = const_data,
+    .length = const_length,
 };
 
 uint64_t bv8_const_string_new(const uint8_t *units, size_t length) {
@@ -173,7 +187,7 @@ uint64_t bv8_const_string_new(const uint8_t *units, size_t length) {
   ConstString *self = allocate(sizeof(ConstString));
   char *copy = allocate(length + 1);
   if (length) memcpy(copy, units, length);
-  *self = (ConstString){&const_methods.complete_destructor, copy, length};
+  *self = (ConstString){&const_methods.destructor, copy, length};
   return (uintptr_t)self;
 }
 
@@ -255,11 +269,11 @@ size_t icu_get_default_time_zone(char *out, size_t length);
 bool icu_set_default_time_zone(const char *);
 void udata_setCommonData_78(const void *, int *error);
 
-/* ICU keeps the data, so this copies it once and never frees it. Returns the error of ICU. */
+/* ICU keeps the data, so this copies it once and never frees it. `malloc` aligns it to 16 bytes, which
+ * is enough for ICU. Returns the error of ICU. */
 int bv8_icu_set_common_data(const uint8_t *bytes, size_t length) {
-  void *copy;
   if (length < 32) return 3; /* U_INVALID_FORMAT_ERROR; ICU would read past the end. */
-  if (posix_memalign(&copy, 16, length)) abort();
+  void *copy = allocate(length);
   memcpy(copy, bytes, length);
   int error = 0;
   udata_setCommonData_78(copy, &error);

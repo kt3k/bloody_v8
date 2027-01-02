@@ -3,12 +3,13 @@
 V8 bindings for the [Blood](https://github.com/anomalyco/blood) language, modeled on
 [rusty_v8](https://github.com/denoland/rusty_v8).
 
-This is an early version, and the API will change. It runs on Linux x86-64, Linux arm64 and macOS
-arm64, with V8 15.8.
+This is an early version, and the API will change. It runs on Linux x86-64, Linux arm64, macOS arm64
+and Windows x86-64, with V8 15.8. Blood's own support for Windows is experimental.
 
 ## Install
 
-You need Blood 0.0.28 and a C compiler that Blood can use. The package is named
+You need Blood 0.0.28 and a C compiler that Blood can use. On Windows, that means LLVM and the Visual
+Studio Build Tools with the C++ workload. The package is named
 `v8`, unlike the repository:
 
 ```sh
@@ -59,7 +60,7 @@ callback returns and do not keep it: the compiler cannot check that part.
 ### Features
 
 The aim is a counterpart for everything of rusty_v8 that [Deno](https://github.com/denoland/deno) uses.
-A comparison of names with Deno's source finds no gap, except for Windows. The package has
+A comparison of names with Deno's source finds no gap. The package has
 scripts, modules and their import phases, templates, snapshots, code caches, serializers, Wasm, fast
 API calls, garbage-collected objects (`src/cppgc.blood`), the inspector, heap statistics and limits,
 custom platforms, microtask queues, simdutf and ICU settings. Four of them differ in shape:
@@ -90,8 +91,7 @@ has this file.
 - The handler for a lack of memory, the use counter, and the callbacks for shadow realms and for code
   from strings.
 - The script origin of a function, the Wasm module cache and compile hints.
-- Windows. rusty_v8 supports it, and Blood does as an experiment, but this package has no archive for
-  it and its C files use POSIX threads.
+- Windows on arm64.
 
 ## Development
 

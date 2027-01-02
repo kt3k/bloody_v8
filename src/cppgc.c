@@ -90,9 +90,9 @@ typedef struct Name {
 } Name;
 
 static const char *intern(const char *text, size_t length) {
-  static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+  static Lock lock = LOCK_INITIALIZER;
   static Name *names;
-  pthread_mutex_lock(&lock);
+  lock_acquire(&lock);
   Name *name = names;
   while (name && !(name->length == length && !memcmp(name->text, text, length))) name = name->next;
   if (!name) {
@@ -102,7 +102,7 @@ static const char *intern(const char *text, size_t length) {
     name->next = names;
     names = name;
   }
-  pthread_mutex_unlock(&lock);
+  lock_release(&lock);
   return name->text;
 }
 

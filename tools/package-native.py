@@ -3,7 +3,7 @@
 
 Usage: tools/package-native.py TARGET OUTPUT.tar.gz
 
-Run tools/fetch-v8.sh first. TARGET is Blood's name for the host, such as linux-x64.
+Run tools/fetch-v8.sh first. TARGET is Blood's name for the system, such as linux-x64.
 """
 import gzip
 import io
@@ -15,6 +15,7 @@ import tarfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LIBRARIES = ["librusty_v8.a", "libbloody_v8_temporal.a"]
+WINDOWS_LIBRARIES = ["rusty_v8.lib", "bloody_v8_temporal.lib"]
 
 
 def crate_licenses():
@@ -38,7 +39,8 @@ def main():
     if len(sys.argv) != 3:
         raise SystemExit(__doc__)
     target, output = sys.argv[1:]
-    entries = {f"lib/{name}": (ROOT / "lib" / name).read_bytes() for name in LIBRARIES}
+    entries = {f"lib/{name}": (ROOT / "lib" / name).read_bytes() 
+               for name in (WINDOWS_LIBRARIES if target.startswith("windows-") else LIBRARIES)}
     for path in (ROOT / "native/licenses").iterdir():
         entries[f"licenses/{path.name}"] = path.read_bytes()
     entries["licenses/bloody_v8"] = (ROOT / "LICENSE").read_bytes()
